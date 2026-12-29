@@ -8,15 +8,21 @@ import {
   type ClashActionId,
   type ClashKeybinds,
 } from '../game/clashKeybinds';
+import {
+  AIM_ASSIST_LABELS,
+  type AimAssistLevel,
+} from '../game/aimAssistSettings';
 
 interface ClashKeybindsPanelProps {
   binds: ClashKeybinds;
   onBind: (action: ClashActionId, code: string) => void;
   onResetAll: () => void;
+  aimLevel: AimAssistLevel;
+  onAimLevelChange: (level: AimAssistLevel) => void;
   onClose: () => void;
 }
 
-export function ClashKeybindsPanel({ binds, onBind, onResetAll, onClose }: ClashKeybindsPanelProps) {
+export function ClashKeybindsPanel({ binds, onBind, onResetAll, aimLevel, onAimLevelChange, onClose }: ClashKeybindsPanelProps) {
   const [capturing, setCapturing] = useState<ClashActionId | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -77,6 +83,32 @@ export function ClashKeybindsPanel({ binds, onBind, onResetAll, onClose }: Clash
             {notice}
           </p>
         )}
+
+        <div className="px-4 pt-3">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-sm text-[var(--color-sand-cream)]">Aim Assist</span>
+            <div className="flex gap-1" role="group" aria-label="Aim assist level">
+              {([0, 1, 2, 3] as AimAssistLevel[]).map((level) => (
+                <button
+                  key={level}
+                  type="button"
+                  data-testid={`aim-assist-${level}`}
+                  onClick={() => onAimLevelChange(level)}
+                  className={`px-2.5 py-1.5 rounded-lg border font-mono-tabular text-xs font-bold transition-colors ${
+                    aimLevel === level
+                      ? 'bg-[var(--color-sunset-gold)] border-white text-[#160e05]'
+                      : 'bg-[#120d21] border-white/20 text-[var(--color-sand-cream)] hover:border-white/50'
+                  }`}
+                >
+                  {AIM_ASSIST_LABELS[level]}
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="mt-1 text-[10px] text-[var(--color-sand-dim)] leading-snug">
+            Like Free Fire: shots bend gently toward nearby enemies (chest) when the crosshair is close.
+          </p>
+        </div>
 
         <div className="px-4 py-3 space-y-1.5">
           {CLASH_ACTION_IDS.map((id) => {

@@ -18,7 +18,8 @@ export interface QualityProfile {
   antialias: boolean;
 }
 
-const STORAGE_KEY = 'zanqa_graphics_v1';
+export const GRAPHICS_STORAGE_KEY = 'zanqa_graphics_v1';
+const STORAGE_KEY = GRAPHICS_STORAGE_KEY;
 
 export const DEFAULT_GRAPHICS_SETTINGS: GraphicsSettings = {
   quality: 'high',

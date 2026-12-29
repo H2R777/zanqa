@@ -47,7 +47,9 @@ import {
   computeSpectateCamera,
   createClashArenaMap,
   createClashPlayer,
+  computeAimAssist,
   cycleSpectateTargetId,
+  getEyePosition,
   ICE_WALL_HEIGHT,
   ICE_WALL_MAX_PER_PLAYER,
   ICE_WALL_THICKNESS,
@@ -110,6 +112,13 @@ import {
   type ClashKeybinds,
 } from '../game/clashKeybinds';
 import { LandscapeGuard, mapScreenDeltaToLandscape } from './LandscapeGuard';
+import {
+  getAimAssistParams,
+  loadAimAssistLevel,
+  saveAimAssistLevel,
+  type AimAssistLevel,
+} from '../game/aimAssistSettings';
+import { CLOUD_SETTINGS_EVENT, queueCloudSettingsSave } from '../lib/settingsSync';
 
 interface ClashArenaViewProps {
   format: ShootFormat;
@@ -227,6 +236,32 @@ export function ClashArenaView({
   const keybindsRef = useRef(keybinds);
   keybindsRef.current = keybinds;
   const [showKeybinds, setShowKeybinds] = useState(false);
+  const [aimLevel, setAimLevel] = useState<AimAssistLevel>(() => loadAimAssistLevel());
+  const aimLevelRef = useRef(aimLevel);
+  aimLevelRef.current = aimLevel;
+
+  // Persist PC setup to the account (cloud) whenever it changes; held until
+  // the initial cloud load for this account finished (settingsSync gating).
+  useEffect(() => {
+    queueCloudSettingsSave(squad.memberId, { keybinds });
+  }, [keybinds, squad.memberId]);
+  useEffect(() => {
+    queueCloudSettingsSave(squad.memberId, { hud: hudLayout });
+  }, [hudLayout, squad.memberId]);
+  useEffect(() => {
+    queueCloudSettingsSave(squad.memberId, { aimAssist: aimLevel });
+  }, [aimLevel, squad.memberId]);
+
+  // Cloud settings arrived (sign-in / another device): reload local state.
+  useEffect(() => {
+    const onCloudSettings = () => {
+      setKeybinds(loadClashKeybinds());
+      setHudLayout(loadClashHudLayout());
+      setAimLevel(loadAimAssistLevel());
+    };
+    window.addEventListener(CLOUD_SETTINGS_EVENT, onCloudSettings);
+    return () => window.removeEventListener(CLOUD_SETTINGS_EVENT, onCloudSettings);
+  }, []);
   const [muted, setMuted] = useState(false);
   const [killFeed, setKillFeed] = useState<KillFeedEntry[]>([]);
   const [damagePopup, setDamagePopup] = useState<FloatingDamage | null>(null);
@@ -1015,7 +1050,28 @@ export function ClashArenaView({
             });
           }
 
-          const shot = resolveClashShot(p, arenaMap, targets, camYawRef.current, camPitchRef.current, 0, iceWallsRef.current);
+          // Free-Fire-style aim assist: bend the shot toward the chest of the
+          // enemy nearest the crosshair (gentle, within a small cone).
+          let shotYaw = camYawRef.current;
+          let shotPitch = camPitchRef.current;
+          const assistParams = getAimAssistParams(aimLevelRef.current, p.ads);
+          if (assistParams) {
+            const enemies = targets.filter(
+              (t) => t.id !== (sq.memberId ?? '') && (p.team === 'ffa' || t.team === 'ffa' || t.team !== p.team)
+            );
+            const adj = computeAimAssist(
+              getEyePosition(p),
+              shotYaw,
+              shotPitch,
+              enemies,
+              assistParams.coneRad,
+              assistParams.blend,
+              wDef.range
+            );
+            shotYaw = adj.yaw;
+            shotPitch = adj.pitch;
+          }
+          const shot = resolveClashShot(p, arenaMap, targets, shotYaw, shotPitch, 0, iceWallsRef.current);
 
           // Spawn visual tracer from gun muzzle world position to exact impact point
           const muzzleWorld = new THREE.Vector3(shot.originX, shot.originY, shot.originZ);
@@ -2290,6 +2346,11 @@ export function ClashArenaView({
             onResetAll={() => {
               setKeybinds({ ...DEFAULT_CLASH_KEYBINDS });
               saveClashKeybinds(DEFAULT_CLASH_KEYBINDS);
+            }}
+            aimLevel={aimLevel}
+            onAimLevelChange={(level) => {
+              setAimLevel(level);
+              saveAimAssistLevel(level);
             }}
             onClose={() => {
               setShowKeybinds(false);

@@ -25,6 +25,7 @@ import {
   loadGraphicsSettings,
   saveGraphicsSettings,
 } from './game3d/graphicsSettings';
+import { loadCloudSettings, queueCloudSettingsSave } from './lib/settingsSync';
 import { rondaSync, type RondaLaunchPayload, type RondaSyncSeat } from './game/rondaSync';
 import { randomSeed } from './lib/supabase';
 import { useSquadConnection } from './hooks/useSquadConnection';
@@ -227,6 +228,22 @@ export default function App() {
     setGraphics(next);
     saveGraphicsSettings(next);
   }, []);
+
+  // Account settings sync: on sign-in, pull cloud settings into localStorage
+  // (keybinds/HUD/aim reload via event inside the arena view) and apply the
+  // cloud graphics; afterwards every change is saved back to the account.
+  const cloudLoadedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    const uid = squad.user?.uid;
+    if (!uid || cloudLoadedForRef.current === uid) return;
+    cloudLoadedForRef.current = uid;
+    void loadCloudSettings(uid).then((cloud) => {
+      if (cloud?.graphics) setGraphics(loadGraphicsSettings());
+    });
+  }, [squad.user]);
+  useEffect(() => {
+    queueCloudSettingsSave(squad.user?.uid, { graphics });
+  }, [graphics, squad.user]);
 
   const handleMicLevel = useCallback(
     (level: number, muted: boolean) => {

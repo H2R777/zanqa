@@ -7,6 +7,7 @@ import {
   computeSpectateCamera,
   createClashArenaMap,
   createClashPlayer,
+  computeAimAssist,
   cycleSpectateTargetId,
   isSquadEliminationFormat,
   pickRespawnPoint,
@@ -312,5 +313,29 @@ describe('Clash Shoot Arena', () => {
     for (let i = 0; i < 40; i++) stepClashPlayer(stander, idleInput, emptyMap, 0.04, [wall]);
     assert.ok(Math.abs(stander.y - ICE_WALL_HEIGHT) < 0.05, `Expected standing on ice wall, got y=${stander.y}`);
     assert.equal(stander.standingPlatformId, 'ice-1');
+  });
+
+  it('aim assist bends shots toward enemy chest within the cone (Free Fire style)', () => {
+    const eye = { x: 0, y: 1.46, z: 0 };
+    const enemy = { id: 'e', x: 1.1, y: 0, z: 10, alive: true, crouching: false, team: 'B' as const };
+    // Crosshair aimed straight +Z (yaw 0); enemy sits ~6.3deg off-axis.
+    const cone = (3.8 * Math.PI) / 180;
+    const noHelp = computeAimAssist(eye, 0, 0, [enemy], cone * 0.1, 0.55, 100);
+    assert.equal(noHelp.targetId, null);
+    assert.equal(noHelp.yaw, 0);
+
+    const assisted = computeAimAssist(eye, 0, 0, [enemy], (8 * Math.PI) / 180, 0.55, 100);
+    assert.equal(assisted.targetId, 'e');
+    // Yaw bends toward the enemy but never fully snaps (gentle pull)
+    const desiredYaw = Math.atan2(1.1, 10);
+    assert.ok(assisted.yaw > 0 && assisted.yaw < desiredYaw, `yaw=${assisted.yaw}`);
+
+    // Out-of-range enemies get no help
+    const far = computeAimAssist(eye, 0, 0, [{ ...enemy, x: 500 }], (8 * Math.PI) / 180, 0.55, 60);
+    assert.equal(far.targetId, null);
+
+    // Dead enemies are ignored
+    const dead = computeAimAssist(eye, 0, 0, [{ ...enemy, alive: false }], (8 * Math.PI) / 180, 0.55, 100);
+    assert.equal(dead.targetId, null);
   });
 });

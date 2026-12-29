@@ -398,6 +398,59 @@ export function directionFromYawPitch(yaw: number, pitch: number) {
   };
 }
 
+function wrapAngle(a: number): number {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+/**
+ * Free-Fire-style aim assist: bends the shot direction toward the chest of
+ * the enemy closest to the crosshair, within a small cone. Partial blend
+ * keeps it gentle (no yank-to-head), and the aim point is the torso.
+ * Returns the adjusted yaw/pitch to pass to resolveClashShot.
+ */
+export function computeAimAssist(
+  eye: { x: number; y: number; z: number },
+  camYaw: number,
+  camPitch: number,
+  enemies: ClashTargetPlayer[],
+  coneRad: number,
+  blend: number,
+  maxDist: number
+): { yaw: number; pitch: number; targetId: string | null } {
+  const fwd = directionFromYawPitch(camYaw, camPitch);
+  let best: { id: string; angle: number; yaw: number; pitch: number } | null = null;
+  for (const t of enemies) {
+    if (!t.alive) continue;
+    const aimY = t.y + (t.crouching ? 0.68 : 1.02);
+    const dx = t.x - eye.x;
+    const dy = aimY - eye.y;
+    const dz = t.z - eye.z;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist < 0.5 || dist > maxDist) continue;
+    const dot = Math.max(-1, Math.min(1, (dx * fwd.x + dy * fwd.y + dz * fwd.z) / dist));
+    const angle = Math.acos(dot);
+    if (angle > coneRad) continue;
+    if (!best || angle < best.angle) {
+      best = {
+        id: t.id,
+        angle,
+        yaw: Math.atan2(dx, dz),
+        pitch: Math.atan2(-dy, Math.hypot(dx, dz)),
+      };
+    }
+  }
+  if (!best) return { yaw: camYaw, pitch: camPitch, targetId: null };
+  const dyaw = wrapAngle(best.yaw - camYaw);
+  const clampedBlend = Math.max(0, Math.min(1, blend));
+  return {
+    yaw: camYaw + dyaw * clampedBlend,
+    pitch: camPitch + (best.pitch - camPitch) * clampedBlend,
+    targetId: best.id,
+  };
+}
+
 /** Performs an infinite-ammo hitscan shot with cover blocking and headshot detection. */
 export function resolveClashShot(
   shooter: ClashPlayerState,
