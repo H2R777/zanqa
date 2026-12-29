@@ -59,9 +59,9 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
   }, [gender]);
 
   const companionsRef = useRef<Array<{ key: string; character: CharacterId }>>(companions ?? []);
-  useEffect(() => {
-    companionsRef.current = companions ?? [];
-  }, [companions]);
+  // Mirror during render too, so the very next animation frame already sees
+  // the newest roster (effect-only sync could lag a frame behind on joins).
+  companionsRef.current = companions ?? companionsRef.current;
 
   useEffect(() => {
     pacerRef.current?.setFpsCap(fpsCap);
@@ -336,10 +336,10 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
     // next to yours as soon as they join your squad/room).
     const companionRigs = new Map<string, { rig: RunnerRig; character: CharacterId }>();
     const COMPANION_SLOTS: Array<[number, number]> = [
-      [-1.45, 0.25],
-      [1.45, 0.25],
-      [-2.75, 0.55],
-      [2.75, 0.55],
+      [-1.3, 0.2],
+      [1.3, 0.2],
+      [-2.35, 0.45],
+      [2.35, 0.45],
     ];
 
     // Floating Golden Brass Echo Beacons
@@ -469,7 +469,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
         );
 
         // Reconcile companion rigs with the current squad roster.
-        {
+        try {
           const wanted = companionsRef.current;
           for (const [key, entry] of [...companionRigs.entries()]) {
             if (!wanted.some((c) => c.key === key)) {
@@ -519,6 +519,8 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
               dt
             );
           });
+        } catch (err) {
+          console.warn('[TITLE_3D_COMPANIONS]', err);
         }
 
         for (let i = 0; i < echoes.length; i++) {

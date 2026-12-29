@@ -207,7 +207,8 @@ export function RondaGameTable({
     zanqaAudio.cardDeal();
   }, [game.roundNumber, game.dealNumber]);
 
-  // Automatic smart bot turn driver (snappy 680ms delay once card assets finish preloading)
+  // Automatic smart bot turn driver — the AI waits ~1.5s after the previous play
+  // (once card assets finish preloading) so its move reads clearly, never instant.
   useEffect(() => {
     if (!assetsReady || game.phase !== 'playing') return;
     const active = game.players[game.currentTurnIndex];
@@ -228,7 +229,7 @@ export function RondaGameTable({
         else zanqaAudio.cardSlap();
         return next;
       });
-    }, 680);
+    }, 1500);
     return () => clearTimeout(t);
   }, [assetsReady, game.phase, game.currentTurnIndex, game.dealNumber, game.roundNumber, syncActive, localSeatIndex]);
 

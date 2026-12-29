@@ -647,15 +647,25 @@ export default function App() {
   }, [mode]);
 
   // Squad mates' characters standing beside mine in the lobby scene.
-  const squadCompanions = (partyAccount.party?.members || [])
-    .filter((m) => m.uid !== partyAccount.account.uid)
-    .map((m) => {
-      const roomMate = squad.members.find((rm) => rm.id === m.uid);
-      return {
-        key: m.uid,
-        character: roomMate?.character ?? defaultCharacterForGender(m.gender),
-      };
+  // Lobby companions: party/squad mates UNION room mates. Friends who
+  // joined through a one-tap Room invite are in the room but not necessarily
+  // in my party, and they must still appear beside me in the lobby.
+  const companionsByUid = new Map<string, { key: string; character: CharacterId }>();
+  for (const m of partyAccount.party?.members || []) {
+    if (m.uid === partyAccount.account.uid) continue;
+    const roomMate = squad.members.find((rm) => rm.id === m.uid);
+    companionsByUid.set(m.uid, {
+      key: m.uid,
+      character: roomMate?.character ?? defaultCharacterForGender(m.gender),
     });
+  }
+  for (const rm of squad.members) {
+    if (rm.id === partyAccount.account.uid) continue;
+    if (!companionsByUid.has(rm.id)) {
+      companionsByUid.set(rm.id, { key: rm.id, character: rm.character });
+    }
+  }
+  const squadCompanions = [...companionsByUid.values()];
 
   const rondaOpponents = activeRondaRoom
     ? activeRondaRoom.players.filter((p) => p.id !== 'local-host').map((p) => p.name)
