@@ -94,6 +94,8 @@ export function useFriends(myUid: string | null) {
       }
     };
     const addSnap = (snap: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => {
+      setRulesMissing(false);
+      setListError(null);
       snap.docs.forEach((d) => {
         const data = d.data();
         byId.set(d.id, {
@@ -115,6 +117,14 @@ export function useFriends(myUid: string | null) {
       unsubB();
     };
   }, [myUid, retryTick]);
+
+  // While the rules are missing, keep retrying quietly — the moment the
+  // owner publishes firestore.rules, the list starts working on its own.
+  useEffect(() => {
+    if (!rulesMissing) return;
+    const t = setInterval(() => setRetryTick((x) => x + 1), 15000);
+    return () => clearInterval(t);
+  }, [rulesMissing]);
 
   const refreshProfiles = useCallback(async () => {
     if (!myUid) return;
