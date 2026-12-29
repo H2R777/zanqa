@@ -194,7 +194,7 @@ export function RoomModal({
       aria-label={tab === 'online' ? 'Online Matchmaking' : 'Room with Friends'}
       className="fixed inset-0 z-[70] flex items-center justify-center bg-black/78 p-4 overflow-y-auto"
     >
-      <div className="w-full max-w-md max-h-[88dvh] overflow-y-auto rounded-2xl bg-[#161029] border border-white/15 p-4 sm:p-5 shadow-2xl my-auto">
+      <div className="w-[min(94vw,540px)] max-h-[84dvh] overflow-y-auto rounded-2xl bg-[#161029] border border-white/15 p-3.5 sm:p-4 shadow-2xl my-auto">
         {/* Header */}
         <div className="flex items-center justify-between gap-4">
           <div className="flex items-center gap-2 rounded-lg bg-black/30 p-1">

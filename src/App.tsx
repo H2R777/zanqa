@@ -44,6 +44,7 @@ import { GameModeSelectorModal, HubGameMode } from './components/GameModeSelecto
 import { AccountModal } from './components/AccountModal';
 import { PartyPanelModal } from './components/PartyPanelModal';
 import { FriendsModal } from './components/FriendsModal';
+import { useRoomInvites, type RoomInvite } from './hooks/useRoomInvites';
 import { useFriends } from './hooks/useFriends';
 import { VoiceAudioOutputs } from './components/VoiceAudioOutputs';
 import { LandscapeGuard, enterLandscapeFullscreen } from './components/LandscapeGuard';
@@ -161,8 +162,53 @@ export default function App() {
     }
   );
 
+  // One-tap room invites between friends (realtime; friend taps Join, no code typing).
+  const roomInvites = useRoomInvites(
+    partyAccount.account.signedIn ? partyAccount.account.uid : null,
+    squad.roomCode
+  );
+
   const [selectedCharacter, setSelectedCharacter] = useState<CharacterId>(() =>
     defaultCharacterForGender(partyAccount.account.gender)
+  );
+
+  const handleInviteFriendToRoom = useCallback(
+    async (friend: (typeof friendsState.friendships)[number]): Promise<string> => {
+      const myUid = partyAccount.account.uid;
+      const myName = partyAccount.account.displayName;
+      if (!partyAccount.account.signedIn || !myUid) return 'Sign in with Gmail first.';
+      if (!squad.user) return 'Sign in to invite friends to a room.';
+      let code: string | null = squad.roomCode;
+      if (!code) {
+        // Not in a room yet: create one so the friend can join it directly.
+        code = await squad.createRoom(myName, selectedCharacter, {
+          isPublic: false,
+          levelId: currentLevel.id,
+          gameMode: hubGameMode,
+          shootFormat,
+        });
+        if (!code) return 'Create or join a room first (Friend Room), then invite from Friends.';
+      }
+      const sent = await roomInvites.sendRoomInvite(friend.otherUid, code, myName, myUid);
+      return sent
+        ? `Room invite sent to ${friend.otherName} ✓`
+        : `${friend.otherName} is not reachable right now — they must be in the game; then retry.`;
+    },
+    [partyAccount.account, squad, selectedCharacter, currentLevel.id, hubGameMode, shootFormat, roomInvites]
+  );
+
+  const handleJoinRoomInvite = useCallback(
+    async (invite: RoomInvite) => {
+      const myName = partyAccount.account.displayName;
+      roomInvites.dismissInvite();
+      setFriendsOpen(false);
+      const ok = await squad.joinRoom(invite.roomCode, myName, selectedCharacter);
+      if (ok) {
+        setRoomModalTab('friends');
+        setRoomModalOpen(true);
+      }
+    },
+    [roomInvites, squad, partyAccount.account.displayName, selectedCharacter]
   );
 
   // Sync 3D character automatically whenever account gender changes
@@ -756,12 +802,41 @@ export default function App() {
             onClose={() => setPartyModalOpen(false)}
           />
 
+          {roomInvites.pendingInvite && squad.roomCode !== roomInvites.pendingInvite.roomCode && (
+            <div className="fixed top-2.5 left-1/2 -translate-x-1/2 z-[60] w-[min(94vw,520px)] rounded-xl bg-emerald-400/15 border border-emerald-400/50 backdrop-blur px-3 py-2 flex items-center gap-2 shadow-2xl">
+              <p className="flex-1 min-w-0 text-xs text-emerald-100 truncate">
+                <b>{roomInvites.pendingInvite.fromName}</b> invited you to room{' '}
+                <b className="font-mono-tabular">{roomInvites.pendingInvite.roomCode}</b>
+              </p>
+              <button
+                type="button"
+                onClick={() => void handleJoinRoomInvite(roomInvites.pendingInvite!)}
+                className="h-8 px-3 rounded-lg bg-emerald-400 text-[#052e16] text-[11px] font-black hover:brightness-110 shrink-0"
+              >
+                Join Room
+              </button>
+              <button
+                type="button"
+                onClick={() => roomInvites.dismissInvite()}
+                aria-label="Dismiss room invite"
+                className="w-8 h-8 rounded-lg bg-white/10 text-white/80 flex items-center justify-center hover:bg-white/20 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
           <FriendsModal
             open={friendsOpen}
             account={partyAccount.account}
             friends={friendsState}
             onSignIn={partyAccount.signInWithGmail}
             onInviteByAccountId={partyAccount.inviteByAccountId}
+            myRoomCode={squad.roomCode}
+            onInviteFriendToRoom={handleInviteFriendToRoom}
+            roomInvite={roomInvites.pendingInvite}
+            onJoinRoomInvite={(inv) => void handleJoinRoomInvite(inv)}
+            onDismissRoomInvite={() => roomInvites.dismissInvite()}
             onClose={() => setFriendsOpen(false)}
           />
 
@@ -773,11 +848,11 @@ export default function App() {
               aria-label="Match format picker"
               data-testid="format-room-picker-modal"
               onClick={() => setShootPickerOpen(false)}
-              className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-2.5"
             >
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-sm rounded-2xl bg-[#10182b] border border-[#fb923c]/40 p-5 space-y-4 shadow-2xl"
+                className="w-[min(96vw,560px)] max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#10182b] border border-[#fb923c]/40 p-3.5 space-y-3 shadow-2xl"
               >
                 <div className="flex items-center justify-between">
                   <div className="inline-flex items-center gap-2">
@@ -788,7 +863,7 @@ export default function App() {
                     ) : (
                       <MapIcon className="w-5 h-5 text-[#38bdf8]" />
                     )}
-                    <h2 className="font-display text-2xl font-black text-white uppercase">
+                    <h2 className="font-display text-xl font-black text-white uppercase">
                       {hubGameMode === 'ronda'
                         ? 'RONDA'
                         : hubGameMode === 'shoot'
