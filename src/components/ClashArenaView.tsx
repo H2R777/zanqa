@@ -1,0 +1,2370 @@
+import { PointerEvent as ReactPointerEvent, useCallback, useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Crosshair,
+  Eye,
+  Maximize2,
+  Mic,
+  MicOff,
+  Minimize2,
+  Pause,
+  Play,
+  RotateCcw,
+  SlidersHorizontal,
+  Users,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import {
+  type ArenaHitEvent,
+  type ArenaRoundEvent,
+  type ArenaShotEvent,
+  type CharacterId,
+  type PushEventPayload,
+  type ShootFormat,
+  type TeamId,
+  WEAPON_LIST,
+  type WeaponId,
+  getMaxPlayersForFormat,
+  getShootFormatMeta,
+  getWeaponById,
+} from '../shared/types';
+import {
+  CLASH_PLAYER_MAX_HP,
+  CLASH_RESPAWN_DELAY_SEC,
+  type ClashArenaMap,
+  type ClashInput,
+  type ClashPlayerState,
+  type ClashTargetPlayer,
+  assignBalancedTeam,
+  computeClashCamera,
+  computeSpectateCamera,
+  createClashArenaMap,
+  createClashPlayer,
+  cycleSpectateTargetId,
+  isSquadEliminationFormat,
+  pickRespawnPoint,
+  pickSpectateTargetId,
+  resolveClashShot,
+  stepClashPlayer,
+} from '../game/clashArena';
+import {
+  PUSH_COOLDOWN_3D,
+  type RemotePlayerInterpolator,
+  applyPushImpulse,
+  applyRemotePacket,
+  canPush,
+  clampDt3D,
+  createRemoteInterpolator,
+  findPushTarget,
+  stepRemoteInterpolator,
+  triggerPushAction,
+} from '../game/physics3d';
+import { zanqaAudio } from '../game/audio';
+import { SquadConnectionState } from '../hooks/useSquadConnection';
+import { MicMonitorState } from '../hooks/useMicMonitor';
+import { VoiceChatState } from '../hooks/useVoiceChat';
+import { useFullscreen } from '../hooks/useFullscreen';
+import { GraphicsSettings, getQualityProfile } from '../game3d/graphicsSettings';
+import { createFramePacer, detectSoftwareGl } from '../game3d/glUtils';
+import { createGameTextures, createSkyDome } from '../game3d/textures';
+import {
+  type RunnerRig,
+  animateRunnerRig,
+  buildRunnerNameLabel,
+  buildRunnerRig,
+  setRunnerTargetLock,
+} from '../game3d/models';
+import { type BuiltWeaponMesh, buildClashArenaScene, buildWeaponMesh } from '../game3d/arenaModels';
+import {
+  CLASH_HUD_LABELS,
+  type ClashHudControlConfig,
+  type ClashHudControlId,
+  type ClashHudLayoutState,
+  type ClashHudPresetId,
+  applyHudDragDelta,
+  createClashHudPreset,
+  loadClashHudLayout,
+  saveClashHudLayout,
+} from '../game/clashHudLayout';
+import { ClashHudEditorPanel } from './ClashHudEditorPanel';
+import { LandscapeGuard, mapScreenDeltaToLandscape } from './LandscapeGuard';
+
+interface ClashArenaViewProps {
+  format: ShootFormat;
+  selectedCharacter: CharacterId;
+  initialWeapon: WeaponId;
+  graphics: GraphicsSettings;
+  squad: SquadConnectionState;
+  mic: MicMonitorState;
+  voice: VoiceChatState;
+  onExit: () => void;
+}
+
+interface RemoteCombatEntry {
+  rig: RunnerRig;
+  label: { sprite: THREE.Sprite; dispose: () => void };
+  labelName: string;
+  weaponMesh: BuiltWeaponMesh | null;
+  weaponId: WeaponId;
+  muzzleTimer: number;
+}
+
+interface TracerBeam {
+  line: THREE.Line;
+  mat: THREE.LineBasicMaterial;
+  life: number;
+  maxLife: number;
+}
+
+interface SparkParticle {
+  mesh: THREE.Mesh;
+  active: boolean;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+}
+
+interface KillFeedEntry {
+  id: string;
+  attacker: string;
+  target: string;
+  weapon: string;
+  headshot: boolean;
+}
+
+interface FloatingDamage {
+  id: string;
+  amount: number;
+  headshot: boolean;
+}
+
+interface ArenaHudSnapshot {
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  respawnTimer: number;
+  weapon: WeaponId;
+  team: TeamId;
+  kills: number;
+  deaths: number;
+  shotsFired: number;
+  crouching: boolean;
+  ads: boolean;
+  pushCooldown: number;
+  inPushRange: boolean;
+  remoteCount: number;
+  teamAScore: number;
+  teamBScore: number;
+  targetKills: number;
+  matchOver: boolean;
+  winnerText: string | null;
+  hitMarker: null | 'body' | 'head';
+  damageFlash: boolean;
+  px: number;
+  py: number;
+  pz: number;
+  camYaw: number;
+  camPitch: number;
+  format: ShootFormat;
+  spectatingName: string | null;
+  spectatingHp: number;
+  spectatingTeam: TeamId | null;
+  killedByName: string | null;
+  killedByWeapon: string | null;
+  waitingRoundReset: boolean;
+  teammatesAlive: number;
+  aliveSpectateCount: number;
+  roundNumber: number;
+  roundOver: boolean;
+  roundWinnerName: string | null;
+}
+
+const JOYSTICK_MAX_PX = 42;
+const SPARK_COUNT = 36;
+
+export function ClashArenaView({
+  format,
+  selectedCharacter,
+  initialWeapon,
+  graphics,
+  squad,
+  mic,
+  voice,
+  onExit,
+}: ClashArenaViewProps) {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const { isFullscreen, toggleFullscreen } = useFullscreen();
+  const [paused, setPaused] = useState(false);
+  const [editingHud, setEditingHud] = useState(false);
+  const [selectedHudCtrl, setSelectedHudCtrl] = useState<ClashHudControlId>('fire');
+  const [hudLayout, setHudLayout] = useState<ClashHudLayoutState>(() => loadClashHudLayout());
+  const [muted, setMuted] = useState(false);
+  const [killFeed, setKillFeed] = useState<KillFeedEntry[]>([]);
+  const [damagePopup, setDamagePopup] = useState<FloatingDamage | null>(null);
+  const [joyKnob, setJoyKnob] = useState({ x: 0, y: 0, active: false });
+
+  const mapRef = useRef<ClashArenaMap | null>(null);
+  if (!mapRef.current) mapRef.current = createClashArenaMap();
+
+  const effectiveFormat: ShootFormat = squad.roomCode ? squad.roomShootFormat : format;
+  const formatMeta = getShootFormatMeta(effectiveFormat);
+
+  const initialTeam = assignBalancedTeam(effectiveFormat, []);
+  const initialSpawn = pickRespawnPoint(mapRef.current, initialTeam, [], 0);
+
+  const playerRef = useRef<ClashPlayerState | null>(null);
+  if (!playerRef.current) {
+    playerRef.current = createClashPlayer(initialSpawn, initialTeam, initialWeapon);
+  }
+
+  const [hud, setHud] = useState<ArenaHudSnapshot>(() => ({
+    hp: CLASH_PLAYER_MAX_HP,
+    maxHp: CLASH_PLAYER_MAX_HP,
+    alive: true,
+    respawnTimer: 0,
+    weapon: initialWeapon,
+    team: initialTeam,
+    kills: 0,
+    deaths: 0,
+    shotsFired: 0,
+    crouching: false,
+    ads: false,
+    pushCooldown: 0,
+    inPushRange: false,
+    remoteCount: 0,
+    teamAScore: 0,
+    teamBScore: 0,
+    targetKills: formatMeta.targetKills,
+    matchOver: false,
+    winnerText: null,
+    hitMarker: null,
+    damageFlash: false,
+    px: initialSpawn.x,
+    py: initialSpawn.y,
+    pz: initialSpawn.z,
+    camYaw: initialSpawn.yaw,
+    camPitch: 0.06,
+    format: effectiveFormat,
+    spectatingName: null,
+    spectatingHp: CLASH_PLAYER_MAX_HP,
+    spectatingTeam: null,
+    killedByName: null,
+    killedByWeapon: null,
+    waitingRoundReset: false,
+    teammatesAlive: 0,
+    aliveSpectateCount: 0,
+    roundNumber: 1,
+    roundOver: false,
+    roundWinnerName: null,
+  }));
+
+  // Live refs for 60Hz render/physics loop
+  const pausedRef = useRef(false);
+  const camYawRef = useRef(initialSpawn.yaw);
+  const camPitchRef = useRef(0.06);
+  const hitMarkerRef = useRef<{ kind: 'body' | 'head'; timer: number } | null>(null);
+  const spectateTargetIdRef = useRef<string | null>(null);
+  const killedByRef = useRef<{ name: string; weapon: string } | null>(null);
+  const waitingRoundResetRef = useRef(false);
+  const [roundBanner, setRoundBanner] = useState<string | null>(null);
+  const remoteInterpRef = useRef<Map<string, RemotePlayerInterpolator>>(new Map());
+  const lastAppliedPktRef = useRef<Map<string, unknown>>(new Map());
+  const prevSyncStateRef = useRef({
+    crouching: false,
+    alive: true,
+    onGround: true,
+    moving: false,
+    weapon: initialWeapon,
+  });
+  const seenShotIdsRef = useRef<Set<string>>(new Set());
+  const seenPushIdsRef = useRef<Set<string>>(new Set());
+  const lastHudSyncRef = useRef(0);
+  const lastMoveSendRef = useRef(0);
+  const localWeaponSwapRef = useRef<((w: WeaponId) => void) | null>(null);
+  const spawnTracerRef = useRef<((ox: number, oy: number, oz: number, hx: number, hy: number, hz: number, color: number) => void) | null>(null);
+  const spawnSparksRef = useRef<((x: number, y: number, z: number, color: number, count?: number) => void) | null>(null);
+  const squadRef = useRef(squad);
+  squadRef.current = squad;
+  const micLevelRef = useRef(0);
+  micLevelRef.current = mic.muted ? 0 : mic.level;
+
+  const heldRef = useRef({
+    up: false,
+    down: false,
+    left: false,
+    right: false,
+    jump: false,
+    crouch: false,
+    ads: false,
+    fire: false,
+  });
+  const edgesRef = useRef({
+    jumpPressed: false,
+    jumpReleased: false,
+    dashPressed: false,
+    pushPressed: false,
+    firePressed: false,
+  });
+  const joyVecRef = useRef({ x: 0, y: 0 });
+  const joyPointerIdRef = useRef<number | null>(null);
+  const joyOriginRef = useRef({ x: 0, y: 0 });
+  const lookPointerIdRef = useRef<number | null>(null);
+  const lookLastRef = useRef({ x: 0, y: 0 });
+  const firePointerIdRef = useRef<number | null>(null);
+  const fireOriginRef = useRef({ x: 0, y: 0 });
+  const fireLastRef = useRef({ x: 0, y: 0 });
+  const fireKnobRef = useRef<HTMLDivElement | null>(null);
+  const hudLayoutRef = useRef<ClashHudLayoutState>(hudLayout);
+  hudLayoutRef.current = hudLayout;
+  const hudDragRef = useRef<{
+    id: ClashHudControlId;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originCfg: ClashHudControlConfig;
+  } | null>(null);
+
+  useEffect(() => {
+    pausedRef.current = paused || editingHud;
+  }, [paused, editingHud]);
+
+  // Sync server-assigned team/mode when room scoreboard updates
+  useEffect(() => {
+    if (!squad.arenaScoreboard) return;
+    const p = playerRef.current;
+    if (!p) return;
+    const myEntry = squad.arenaScoreboard.players.find((pl) => pl.memberId === squad.memberId);
+    if (myEntry && myEntry.team !== p.team) {
+      p.team = myEntry.team;
+    }
+  }, [squad.arenaScoreboard, squad.memberId]);
+
+  const switchWeapon = useCallback((w: WeaponId) => {
+    const p = playerRef.current;
+    if (!p || p.weapon === w) return;
+    p.weapon = w;
+    localWeaponSwapRef.current?.(w);
+    squadRef.current.sendArenaWeapon(w);
+    zanqaAudio.weaponSwitch();
+    setHud((prev) => ({ ...prev, weapon: w }));
+  }, []);
+
+  const respawnLocalPlayer = useCallback(() => {
+    const p = playerRef.current;
+    const map = mapRef.current;
+    if (!p || !map) return;
+    const enemies: Array<{ x: number; z: number; alive?: boolean }> = [];
+    for (const pkt of squadRef.current.remoteStatesRef.current.values()) {
+      if (p.team === 'ffa' || pkt.team !== p.team) {
+        enemies.push({ x: pkt.x, z: pkt.z, alive: pkt.alive });
+      }
+    }
+    const sp = pickRespawnPoint(map, p.team, enemies, p.deaths + p.kills);
+    p.x = sp.x;
+    p.y = sp.y;
+    p.z = sp.z;
+    p.vx = 0;
+    p.vy = 0;
+    p.vz = 0;
+    p.yaw = sp.yaw;
+    camYawRef.current = sp.yaw;
+    camPitchRef.current = 0.05;
+    p.hp = CLASH_PLAYER_MAX_HP;
+    p.alive = true;
+    p.respawnTimer = 0;
+    p.invulnTimer = 1.2;
+    p.knockdownTimer = 0;
+    p.getupTimer = 0;
+    spectateTargetIdRef.current = null;
+    killedByRef.current = null;
+    waitingRoundResetRef.current = false;
+    squadRef.current.sendArenaRespawn(sp.x, sp.y, sp.z);
+    zanqaAudio.respawn();
+  }, []);
+
+  const handleRematch = useCallback(() => {
+    const p = playerRef.current;
+    if (p) {
+      p.kills = 0;
+      p.deaths = 0;
+      p.shotsFired = 0;
+    }
+    squadRef.current.sendArenaReset();
+    respawnLocalPlayer();
+    setKillFeed([]);
+    setPaused(false);
+  }, [respawnLocalPlayer]);
+
+  // Register real-time WebSocket event callbacks (shots, hits, eliminations, pushes)
+  useEffect(() => {
+    squad.onArenaShotRef.current = (evt: ArenaShotEvent) => {
+      if (!evt || !evt.eventId || seenShotIdsRef.current.has(evt.eventId)) return;
+      seenShotIdsRef.current.add(evt.eventId);
+      if (seenShotIdsRef.current.size > 120) {
+        const first = seenShotIdsRef.current.values().next().value;
+        if (first) seenShotIdsRef.current.delete(first);
+      }
+      if (evt.shooterId === squadRef.current.memberId) return;
+      const wDef = getWeaponById(evt.weapon);
+      spawnTracerRef.current?.(
+        evt.originX,
+        evt.originY,
+        evt.originZ,
+        evt.hitX,
+        evt.hitY,
+        evt.hitZ,
+        wDef.tracerColor
+      );
+      spawnSparksRef.current?.(
+        evt.hitX,
+        evt.hitY,
+        evt.hitZ,
+        evt.hitPlayerId ? 0xf43f5e : 0xfde68a,
+        evt.hitPlayerId ? 8 : 5
+      );
+      zanqaAudio.gunshot(evt.weapon);
+    };
+
+    squad.onArenaHitRef.current = (evt: ArenaHitEvent) => {
+      const p = playerRef.current;
+      const myId = squadRef.current.memberId;
+      if (!p) return;
+
+      if (evt.attackerId === myId) {
+        hitMarkerRef.current = { kind: evt.headshot ? 'head' : 'body', timer: 0.2 };
+        zanqaAudio.hitMarker(evt.headshot);
+        setDamagePopup({
+          id: evt.eventId,
+          amount: evt.damage,
+          headshot: evt.headshot,
+        });
+        setTimeout(() => {
+          setDamagePopup((cur) => (cur?.id === evt.eventId ? null : cur));
+        }, 700);
+        if (evt.killed) {
+          p.kills += 1;
+          zanqaAudio.eliminated();
+        }
+      }
+
+      if (evt.targetId === myId) {
+        p.hp = evt.remainingHp;
+        p.damageFlashTimer = 0.26;
+        zanqaAudio.hurt();
+        if (evt.killed && p.alive) {
+          p.alive = false;
+          p.deaths += 1;
+          heldRef.current.fire = false;
+          heldRef.current.ads = false;
+          // Immediately lock camera onto our killer!
+          spectateTargetIdRef.current = evt.attackerId;
+          killedByRef.current = {
+            name: evt.attackerName || 'Opponent',
+            weapon: getWeaponById(evt.weapon).shortName,
+          };
+          // Decide squad-elimination wait vs 3-second kill-cam respawn
+          const curSb = squadRef.current.arenaScoreboard;
+          const isSquadElim = isSquadEliminationFormat(effectiveFormat);
+          const otherTeammatesAlive =
+            isSquadElim && p.team !== 'ffa'
+              ? [...squadRef.current.remoteStatesRef.current.values()].some(
+                  (rp) => rp.team === p.team && rp.alive !== false
+                ) || Boolean(curSb?.roundOver)
+              : false;
+          if (otherTeammatesAlive) {
+            waitingRoundResetRef.current = true;
+            p.respawnTimer = 999;
+          } else {
+            waitingRoundResetRef.current = false;
+            p.respawnTimer = CLASH_RESPAWN_DELAY_SEC;
+          }
+          zanqaAudio.knockdown();
+        }
+      }
+
+      if (evt.killed) {
+        const wName = getWeaponById(evt.weapon).shortName;
+        setKillFeed((prev) =>
+          [
+            {
+              id: evt.eventId,
+              attacker: evt.attackerName,
+              target: evt.targetName,
+              weapon: wName,
+              headshot: evt.headshot,
+            },
+            ...prev,
+          ].slice(0, 3)
+        );
+      }
+    };
+
+    squad.onArenaRoundRef.current = (evt: ArenaRoundEvent) => {
+      if (evt.kind === 'roundOver') {
+        waitingRoundResetRef.current = true;
+        const p = playerRef.current;
+        if (p) p.respawnTimer = 999;
+        setRoundBanner(`Round ${evt.roundNumber} · ${evt.winnerName || 'Team'} Wins`);
+        return;
+      }
+      if (evt.kind === 'roundStart') {
+        setRoundBanner(`Round ${evt.roundNumber}`);
+        respawnLocalPlayer();
+        setTimeout(() => {
+          setRoundBanner((cur) => (cur === `Round ${evt.roundNumber}` ? null : cur));
+        }, 1600);
+      }
+    };
+
+    squad.onRemotePushRef.current = (evt: PushEventPayload) => {
+      if (!evt.eventId || seenPushIdsRef.current.has(evt.eventId)) return;
+      seenPushIdsRef.current.add(evt.eventId);
+      const p = playerRef.current;
+      const myId = squadRef.current.memberId;
+      if (p && p.alive && evt.targetId && evt.targetId === myId) {
+        if (applyPushImpulse(p, evt.dirX, evt.dirZ, evt.impulseSpeed, evt.liftVel, evt.knockdownDuration)) {
+          zanqaAudio.knockdown();
+        }
+      }
+    };
+
+    return () => {
+      squad.onArenaShotRef.current = null;
+      squad.onArenaHitRef.current = null;
+      squad.onArenaRoundRef.current = null;
+      squad.onRemotePushRef.current = null;
+    };
+  }, [squad.onArenaShotRef, squad.onArenaHitRef, squad.onArenaRoundRef, squad.onRemotePushRef, effectiveFormat, respawnLocalPlayer]);
+
+  // Keyboard controls (desktop play)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.code === 'KeyW' || e.code === 'ArrowUp') heldRef.current.up = true;
+      else if (e.code === 'KeyS' || e.code === 'ArrowDown') heldRef.current.down = true;
+      else if (e.code === 'KeyA' || e.code === 'ArrowLeft') heldRef.current.left = true;
+      else if (e.code === 'KeyD' || e.code === 'ArrowRight') heldRef.current.right = true;
+      else if (e.code === 'Space') {
+        e.preventDefault();
+        if (!heldRef.current.jump) edgesRef.current.jumpPressed = true;
+        heldRef.current.jump = true;
+      } else if (e.code === 'KeyC' || e.code === 'ControlLeft') heldRef.current.crouch = true;
+      else if (e.code === 'KeyQ') heldRef.current.ads = !heldRef.current.ads;
+      else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') edgesRef.current.dashPressed = true;
+      else if (e.code === 'KeyF') edgesRef.current.pushPressed = true;
+      else if (e.code === 'Digit1') switchWeapon('ak47');
+      else if (e.code === 'Digit2') switchWeapon('ump45');
+      else if (e.code === 'Digit3') switchWeapon('mp40');
+      else if (e.code === 'KeyP' || e.code === 'Escape') setPaused((prev) => !prev);
+      else if (e.code === 'KeyM') {
+        setMuted((prev) => {
+          zanqaAudio.muted = !prev;
+          return !prev;
+        });
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'KeyW' || e.code === 'ArrowUp') heldRef.current.up = false;
+      else if (e.code === 'KeyS' || e.code === 'ArrowDown') heldRef.current.down = false;
+      else if (e.code === 'KeyA' || e.code === 'ArrowLeft') heldRef.current.left = false;
+      else if (e.code === 'KeyD' || e.code === 'ArrowRight') heldRef.current.right = false;
+      else if (e.code === 'Space') {
+        heldRef.current.jump = false;
+        edgesRef.current.jumpReleased = true;
+      } else if (e.code === 'KeyC' || e.code === 'ControlLeft') heldRef.current.crouch = false;
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [switchWeapon]);
+
+  // Set up Three.js 3D Shoot Arena
+  useEffect(() => {
+    const mount = mountRef.current;
+    const map = mapRef.current;
+    if (!mount || !map) return;
+
+    const isSwGl = detectSoftwareGl();
+    const profile = getQualityProfile(graphics.quality);
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: profile.antialias,
+      powerPreference: 'high-performance',
+    });
+    const framePacer = createFramePacer(renderer.getContext(), isSwGl, graphics.fpsCap);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, profile.maxPixelRatio));
+    renderer.setSize(mount.clientWidth || window.innerWidth, mount.clientHeight || window.innerHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.18;
+    renderer.shadowMap.enabled = profile.shadows;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    mount.appendChild(renderer.domElement);
+
+    let contextLost = false;
+    const handleContextLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+    };
+    const handleContextRestored = () => {
+      contextLost = false;
+    };
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored, false);
+
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.FogExp2(0x523146, 0.0082);
+
+    const camera = new THREE.PerspectiveCamera(
+      62,
+      (mount.clientWidth || window.innerWidth) / Math.max(1, mount.clientHeight || window.innerHeight),
+      0.2,
+      280
+    );
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = envTarget.texture;
+    scene.environmentIntensity = 0.65;
+
+    const sunDir = new THREE.Vector3(-0.62, 0.44, -0.5).normalize();
+    const skyDome = createSkyDome(['#0f1635', '#4a2450', '#c95c3f', '#fbbf24'], sunDir);
+    scene.add(skyDome.mesh);
+
+    const hemi = new THREE.HemisphereLight(0xffe0b5, 0x362852, 1.05);
+    scene.add(hemi);
+
+    // Key golden-hour directional sun
+    const sun = new THREE.DirectionalLight(0xffe2ab, 2.35);
+    sun.position.copy(sunDir).multiplyScalar(55);
+    if (profile.shadows) {
+      sun.castShadow = true;
+      const sm = graphics.quality === 'high' && !isSwGl ? 2048 : 1024;
+      sun.shadow.mapSize.set(sm, sm);
+      sun.shadow.camera.near = 5;
+      sun.shadow.camera.far = 140;
+      const sc = 36;
+      sun.shadow.camera.left = -sc;
+      sun.shadow.camera.right = sc;
+      sun.shadow.camera.top = sc;
+      sun.shadow.camera.bottom = -sc;
+      sun.shadow.bias = -0.0006;
+    }
+    scene.add(sun);
+
+    // Cool twilight sky rim light so characters & vehicles pop crisply off warm stone
+    const rim = new THREE.DirectionalLight(0x7dd3fc, 0.65);
+    rim.position.set(28, 22, 30);
+    scene.add(rim);
+
+    const textures = createGameTextures(
+      renderer.capabilities.getMaxAnisotropy(),
+      profile.textureSize,
+      profile.normalMaps
+    );
+
+    const arenaScene = buildClashArenaScene(map, textures);
+    scene.add(arenaScene.group);
+
+    // Local player rig + held weapon mesh
+    const localRig = buildRunnerRig(selectedCharacter, true, textures);
+    let localWeapon: BuiltWeaponMesh | null = null;
+    let localMuzzleTimer = 0;
+
+    const equipLocalWeapon = (w: WeaponId) => {
+      if (localWeapon) {
+        localRig.weaponPivot.remove(localWeapon.group);
+        localWeapon.dispose();
+      }
+      localWeapon = buildWeaponMesh(w);
+      localRig.weaponPivot.add(localWeapon.group);
+      localRig.hasWeapon = true;
+    };
+    equipLocalWeapon(playerRef.current?.weapon ?? initialWeapon);
+    localWeaponSwapRef.current = equipLocalWeapon;
+    scene.add(localRig.group);
+
+    // Remote players map
+    const remoteRigs = new Map<string, RemoteCombatEntry>();
+
+    // Dynamic tracer beam pool
+    const tracers: TracerBeam[] = [];
+    const spawnTracer = (
+      ox: number,
+      oy: number,
+      oz: number,
+      hx: number,
+      hy: number,
+      hz: number,
+      color: number
+    ) => {
+      const geo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(ox, oy, oz),
+        new THREE.Vector3(hx, hy, hz),
+      ]);
+      const mat = new THREE.LineBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.95,
+      });
+      const line = new THREE.Line(geo, mat);
+      scene.add(line);
+      tracers.push({ line, mat, life: 0.085, maxLife: 0.085 });
+    };
+    spawnTracerRef.current = spawnTracer;
+
+    // Spark particle pool
+    const sparkGeo = new THREE.BoxGeometry(0.11, 0.11, 0.11);
+    const sparks: SparkParticle[] = [];
+    for (let i = 0; i < SPARK_COUNT; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0xfde68a, transparent: true, opacity: 0.95 });
+      const mesh = new THREE.Mesh(sparkGeo, mat);
+      mesh.visible = false;
+      scene.add(mesh);
+      sparks.push({ mesh, active: false, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 0.25 });
+    }
+    const spawnSparks = (x: number, y: number, z: number, color: number, count = 6) => {
+      let used = 0;
+      for (const sp of sparks) {
+        if (sp.active) continue;
+        sp.active = true;
+        sp.mesh.visible = true;
+        sp.mesh.position.set(x, y, z);
+        (sp.mesh.material as THREE.MeshBasicMaterial).color.setHex(color);
+        (sp.mesh.material as THREE.MeshBasicMaterial).opacity = 1;
+        sp.vx = (Math.random() - 0.5) * 8;
+        sp.vy = 1.5 + Math.random() * 5.5;
+        sp.vz = (Math.random() - 0.5) * 8;
+        sp.life = 0.22 + Math.random() * 0.16;
+        sp.maxLife = sp.life;
+        used += 1;
+        if (used >= count) break;
+      }
+    };
+    spawnSparksRef.current = spawnSparks;
+
+    const handleResize = () => {
+      const w = mount.clientWidth || window.innerWidth;
+      const h = Math.max(1, mount.clientHeight || window.innerHeight);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    };
+    window.addEventListener('resize', handleResize);
+
+    // Join room shoot mode config on WS connect
+    const activeSq = squadRef.current;
+    if (activeSq.roomCode) {
+      activeSq.sendArenaConfig('shoot', effectiveFormat);
+    }
+
+    let disposed = false;
+    let lastTs = performance.now();
+    let elapsed = 0;
+
+    const animate = () => {
+      if (disposed) return;
+      if (contextLost) {
+        framePacer.scheduleNext(animate);
+        return;
+      }
+      const now = performance.now();
+      const rawDt = (now - lastTs) / 1000;
+      lastTs = now;
+      const dt = clampDt3D(rawDt);
+      elapsed += dt;
+
+      const p = playerRef.current;
+      const arenaMap = mapRef.current;
+      if (!p || !arenaMap) return;
+
+      const sq = squadRef.current;
+      const matchOver = Boolean(sq.arenaScoreboard?.matchOver);
+
+      if (!pausedRef.current && !matchOver) {
+        // Compute movement input from keyboard + mobile virtual joystick
+        let moveF = (heldRef.current.up ? 1 : 0) - (heldRef.current.down ? 1 : 0);
+        let moveR = (heldRef.current.right ? 1 : 0) - (heldRef.current.left ? 1 : 0);
+        if (Math.hypot(joyVecRef.current.x, joyVecRef.current.y) > 0.08) {
+          moveF = -joyVecRef.current.y;
+          moveR = joyVecRef.current.x;
+        }
+
+        const input: ClashInput = {
+          moveForward: moveF,
+          moveRight: moveR,
+          camYaw: camYawRef.current,
+          camPitch: camPitchRef.current,
+          jumpHeld: heldRef.current.jump,
+          jumpJustPressed: edgesRef.current.jumpPressed,
+          jumpJustReleased: edgesRef.current.jumpReleased,
+          dashJustPressed: edgesRef.current.dashPressed,
+          crouchHeld: heldRef.current.crouch,
+          adsHeld: heldRef.current.ads,
+          fireHeld: heldRef.current.fire,
+        };
+        edgesRef.current.jumpPressed = false;
+        edgesRef.current.jumpReleased = false;
+        edgesRef.current.dashPressed = false;
+
+        const stepRes = stepClashPlayer(p, input, arenaMap, dt);
+        if (stepRes.jumped) zanqaAudio.jump(false);
+        if (stepRes.dashed) zanqaAudio.dash();
+
+        // Auto-respawn after 3 seconds ONLY when not waiting for a squad elimination round reset
+        if (!p.alive && !waitingRoundResetRef.current && !sq.arenaScoreboard?.roundOver && p.respawnTimer <= 0) {
+          respawnLocalPlayer();
+        }
+
+        // Handle Push (F key / HUD button) — shove nearby opponent down!
+        if (edgesRef.current.pushPressed) {
+          edgesRef.current.pushPressed = false;
+          if (p.alive && canPush(p)) {
+            const candidates = [...remoteInterpRef.current.values()].map((r) => ({
+              id: r.id,
+              x: r.x,
+              y: r.y,
+              z: r.z,
+              knockedDown: r.knockedDown,
+            }));
+            const match = findPushTarget(p, candidates);
+            const pushDir = triggerPushAction(p);
+            zanqaAudio.push(Boolean(match));
+            sq.sendPush({
+              targetId: match?.id ?? null,
+              originX: p.x,
+              originY: p.y,
+              originZ: p.z,
+              dirX: match?.dirX ?? pushDir.dirX,
+              dirZ: match?.dirZ ?? pushDir.dirZ,
+            });
+          }
+        }
+
+        // Infinite-ammo rapid fire (hold left-click / Fire button, or quick single tap)
+        const wantsFire = heldRef.current.fire || edgesRef.current.firePressed;
+        if (p.alive && wantsFire && p.fireCooldown <= 0 && p.knockdownTimer <= 0) {
+          edgesRef.current.firePressed = false;
+          const wDef = getWeaponById(p.weapon);
+          p.fireCooldown = wDef.fireIntervalSec;
+          p.shootAnimTimer = 0.14;
+          p.shotsFired += 1;
+          localMuzzleTimer = 0.06;
+
+          // Gentle upward recoil kick
+          camPitchRef.current = Math.max(-0.55, camPitchRef.current - wDef.recoilKick * (p.ads ? 0.45 : 1));
+
+          const targets: ClashTargetPlayer[] = [];
+          for (const [rid, rState] of remoteInterpRef.current.entries()) {
+            const pkt = sq.remoteStatesRef.current.get(rid);
+            targets.push({
+              id: rid,
+              x: rState.x,
+              y: rState.y,
+              z: rState.z,
+              alive: pkt?.alive !== false,
+              crouching: pkt?.crouching,
+              team: pkt?.team,
+            });
+          }
+
+          const shot = resolveClashShot(p, arenaMap, targets, camYawRef.current, camPitchRef.current);
+
+          // Spawn visual tracer from gun muzzle world position to exact impact point
+          const muzzleWorld = new THREE.Vector3(shot.originX, shot.originY, shot.originZ);
+          if (localWeapon) {
+            localWeapon.group.updateWorldMatrix(true, false);
+            muzzleWorld.copy(localWeapon.muzzleLocal).applyMatrix4(localWeapon.group.matrixWorld);
+          }
+          spawnTracer(
+            muzzleWorld.x,
+            muzzleWorld.y,
+            muzzleWorld.z,
+            shot.hitX,
+            shot.hitY,
+            shot.hitZ,
+            wDef.tracerColor
+          );
+          spawnSparks(
+            shot.hitX,
+            shot.hitY,
+            shot.hitZ,
+            shot.hitPlayerId ? 0xf43f5e : 0xfde68a,
+            shot.hitPlayerId ? 8 : 5
+          );
+          zanqaAudio.gunshot(p.weapon);
+
+          // Broadcast shot & let server validate HP/kills/match-over
+          sq.sendArenaShoot({
+            weapon: p.weapon,
+            originX: shot.originX,
+            originY: shot.originY,
+            originZ: shot.originZ,
+            hitX: shot.hitX,
+            hitY: shot.hitY,
+            hitZ: shot.hitZ,
+            hitPlayerId: shot.hitPlayerId,
+            headshot: shot.headshot,
+          });
+        }
+      }
+
+      // Update muzzle flash visibility
+      if (localMuzzleTimer > 0) localMuzzleTimer = Math.max(0, localMuzzleTimer - dt);
+      if (localWeapon) localWeapon.muzzleFlash.visible = localMuzzleTimer > 0;
+
+      // Update local 3D runner rig
+      localRig.group.visible = p.alive;
+      localRig.group.position.set(p.x, p.y, p.z);
+      animateRunnerRig(
+        localRig,
+        {
+          vx: p.vx,
+          vy: p.vy,
+          vz: p.vz,
+          onGround: p.onGround,
+          facing: Math.sin(p.yaw) >= 0 ? 1 : -1,
+          yaw: p.yaw,
+          animState: p.animState,
+          pushTimer: p.pushTimer,
+          knockdownTimer: p.knockdownTimer,
+          getupTimer: p.getupTimer,
+          runCycle: p.runCycle,
+          wallSlideSide: 0,
+          vaultTimer: 0,
+          dashTimer: p.dashTimer,
+          rollTimer: 0,
+          scaleX: p.scaleX,
+          scaleY: p.scaleY,
+          speakingLevel: micLevelRef.current,
+          time: elapsed,
+        },
+        dt
+      );
+
+      // Update remote players from low-latency WS relay
+      const liveRemoteIds = new Set<string>();
+      const nowMs = Date.now();
+      for (const [id, pkt] of sq.remoteStatesRef.current.entries()) {
+        liveRemoteIds.add(id);
+        let interp = remoteInterpRef.current.get(id);
+        if (!interp) {
+          interp = createRemoteInterpolator(id);
+          remoteInterpRef.current.set(id, interp);
+        }
+        // Only apply when a genuinely new packet arrived (never re-stamp stale packets with nowMs!)
+        if (lastAppliedPktRef.current.get(id) !== pkt) {
+          lastAppliedPktRef.current.set(id, pkt);
+          applyRemotePacket(interp, pkt, nowMs);
+        }
+        stepRemoteInterpolator(interp, dt, nowMs);
+
+        let entry = remoteRigs.get(id);
+        if (!entry) {
+          const chId = pkt.character || 'mehdi';
+          const rig = buildRunnerRig(chId, false, textures);
+          const teamHex = pkt.team === 'A' ? '#38bdf8' : pkt.team === 'B' ? '#f43f5e' : '#f59e0b';
+          const nameLabel = pkt.name || 'Player';
+          const label = buildRunnerNameLabel(nameLabel, teamHex);
+          rig.group.add(label.sprite);
+          const wId: WeaponId = pkt.weapon || 'ak47';
+          const wm = buildWeaponMesh(wId);
+          rig.weaponPivot.add(wm.group);
+          rig.hasWeapon = true;
+          scene.add(rig.group);
+          entry = { rig, label, labelName: nameLabel, weaponMesh: wm, weaponId: wId, muzzleTimer: 0 };
+          remoteRigs.set(id, entry);
+        }
+
+        // Swap remote player's held 3D gun if they switched weapons
+        const wantedWeapon: WeaponId = pkt.weapon || 'ak47';
+        if (entry.weaponId !== wantedWeapon) {
+          if (entry.weaponMesh) {
+            entry.rig.weaponPivot.remove(entry.weaponMesh.group);
+            entry.weaponMesh.dispose();
+          }
+          const nextWm = buildWeaponMesh(wantedWeapon);
+          entry.rig.weaponPivot.add(nextWm.group);
+          entry.weaponMesh = nextWm;
+          entry.weaponId = wantedWeapon;
+        }
+
+        entry.rig.group.visible = pkt.alive !== false;
+        entry.rig.group.position.set(interp.x, interp.y, interp.z);
+        animateRunnerRig(
+          entry.rig,
+          {
+            vx: interp.vx,
+            vy: interp.vy,
+            vz: interp.vz,
+            onGround: interp.onGround,
+            facing: Math.sin(interp.yaw) >= 0 ? 1 : -1,
+            yaw: interp.yaw,
+            animState: pkt.crouching ? 'crouch' : interp.animState,
+            pushTimer: interp.pushAnimTimer,
+            knockdownTimer: interp.knockdownTimer,
+            getupTimer: interp.getupTimer,
+            runCycle: interp.runCycle,
+            wallSlideSide: 0,
+            vaultTimer: 0,
+            dashTimer: 0,
+            rollTimer: 0,
+            scaleX: 1,
+            scaleY: 1,
+            speakingLevel: 0,
+            time: elapsed,
+          },
+          dt
+        );
+      }
+
+      // Clean up disconnected remote rigs
+      for (const [id, entry] of remoteRigs.entries()) {
+        if (!liveRemoteIds.has(id)) {
+          scene.remove(entry.rig.group);
+          entry.weaponMesh?.dispose();
+          entry.label.dispose();
+          entry.rig.dispose();
+          remoteRigs.delete(id);
+          remoteInterpRef.current.delete(id);
+          lastAppliedPktRef.current.delete(id);
+        }
+      }
+
+      // Highlight push target lock ring when opponent is in close shove range
+      const pushCandidates = [...remoteInterpRef.current.values()].map((r) => ({
+        id: r.id,
+        x: r.x,
+        y: r.y,
+        z: r.z,
+        knockedDown: r.knockedDown,
+      }));
+      const pushMatch = findPushTarget(p, pushCandidates);
+      for (const [id, entry] of remoteRigs.entries()) {
+        setRunnerTargetLock(entry.rig, Boolean(pushMatch && pushMatch.id === id), elapsed);
+      }
+
+      // Send local position + combat state at ~50Hz AND flush INSTANTLY on crouch,
+      // jump/land, weapon switch, death/respawn, or sudden stop behind cover!
+      const isMovingNow = Math.hypot(p.vx, p.vz) > 0.25;
+      const prevSync = prevSyncStateRef.current;
+      const criticalStateChanged =
+        prevSync.crouching !== p.crouching ||
+        prevSync.alive !== p.alive ||
+        prevSync.onGround !== p.onGround ||
+        prevSync.weapon !== p.weapon ||
+        (prevSync.moving && !isMovingNow);
+      if (sq.roomCode && (criticalStateChanged || now - lastMoveSendRef.current >= 20)) {
+        lastMoveSendRef.current = now;
+        prevSyncStateRef.current = {
+          crouching: p.crouching,
+          alive: p.alive,
+          onGround: p.onGround,
+          moving: isMovingNow,
+          weapon: p.weapon,
+        };
+        sq.sendMove3D({
+          x: p.x,
+          y: p.y,
+          z: p.z,
+          vx: p.vx,
+          vy: p.vy,
+          vz: p.vz,
+          yaw: p.yaw,
+          onGround: p.onGround,
+          animState: p.animState,
+          knockedDown: p.knockdownTimer > 0,
+          knockdownTimer: p.knockdownTimer,
+          knockdownDirX: p.knockdownDirX,
+          knockdownDirZ: p.knockdownDirZ,
+          pushSeq: p.pushSeq,
+          character: selectedCharacter,
+          team: p.team,
+          weapon: p.weapon,
+          hp: p.hp,
+          alive: p.alive,
+          kills: p.kills,
+          deaths: p.deaths,
+          crouching: p.crouching,
+        });
+      }
+
+      // Step tracers & sparks
+      for (let i = tracers.length - 1; i >= 0; i--) {
+        const tr = tracers[i];
+        tr.life -= dt;
+        if (tr.life <= 0) {
+          scene.remove(tr.line);
+          tr.line.geometry.dispose();
+          tr.mat.dispose();
+          tracers.splice(i, 1);
+        } else {
+          tr.mat.opacity = tr.life / tr.maxLife;
+        }
+      }
+      for (const sp of sparks) {
+        if (!sp.active) continue;
+        sp.life -= dt;
+        if (sp.life <= 0) {
+          sp.active = false;
+          sp.mesh.visible = false;
+          continue;
+        }
+        sp.vy -= 18 * dt;
+        sp.mesh.position.x += sp.vx * dt;
+        sp.mesh.position.y += sp.vy * dt;
+        sp.mesh.position.z += sp.vz * dt;
+        (sp.mesh.material as THREE.MeshBasicMaterial).opacity = sp.life / sp.maxLife;
+      }
+
+      // Hitmarker decay
+      if (hitMarkerRef.current) {
+        hitMarkerRef.current.timer -= dt;
+        if (hitMarkerRef.current.timer <= 0) hitMarkerRef.current = null;
+      }
+
+      // Smooth camera: player over-the-shoulder when alive, KILLER/TEAMMATE SPECTATE CAM when dead!
+      const targetFov = p.alive && p.ads ? 42 : 62;
+      if (Math.abs(camera.fov - targetFov) > 0.1) {
+        camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 14, dt);
+        camera.updateProjectionMatrix();
+      }
+      let activeSpectateName: string | null = null;
+      let activeSpectateHp = CLASH_PLAYER_MAX_HP;
+      let activeSpectateTeam: TeamId | null = null;
+      let teammatesAliveCount = 0;
+      let aliveSpectateCount = 0;
+      if (!p.alive) {
+        const candidates = [...remoteInterpRef.current.entries()].map(([id, interp]) => {
+          const pkt = sq.remoteStatesRef.current.get(id);
+          return {
+            id,
+            team: (pkt?.team ?? 'ffa') as TeamId,
+            alive: pkt?.alive !== false,
+            x: interp.x,
+            y: interp.y,
+            z: interp.z,
+            name: pkt?.name || 'Player',
+            hp: pkt?.hp ?? CLASH_PLAYER_MAX_HP,
+          };
+        });
+        const aliveCandidates = candidates.filter((c) => c.alive);
+        aliveSpectateCount = aliveCandidates.length;
+        teammatesAliveCount =
+          p.team !== 'ffa' ? aliveCandidates.filter((c) => c.team === p.team).length : 0;
+
+        // If waiting in squad mode and all teammates died while round is NOT over, fall back to 3s timer safely
+        if (
+          waitingRoundResetRef.current &&
+          isSquadEliminationFormat(effectiveFormat) &&
+          teammatesAliveCount === 0 &&
+          !sq.arenaScoreboard?.roundOver &&
+          p.respawnTimer > CLASH_RESPAWN_DELAY_SEC
+        ) {
+          p.respawnTimer = 2.6;
+        }
+
+        const pickedId = pickSpectateTargetId(spectateTargetIdRef.current, candidates, p.team);
+        spectateTargetIdRef.current = pickedId;
+        const specTarget = pickedId ? candidates.find((c) => c.id === pickedId) : null;
+        if (specTarget) {
+          activeSpectateName = specTarget.name;
+          activeSpectateHp = specTarget.hp;
+          activeSpectateTeam = specTarget.team;
+          const specCam = computeSpectateCamera(specTarget, camYawRef.current, camPitchRef.current, arenaMap);
+          camera.position.set(specCam.camX, specCam.camY, specCam.camZ);
+          camera.lookAt(specCam.lookX, specCam.lookY, specCam.lookZ);
+        } else {
+          const camRes = computeClashCamera(p, camYawRef.current, camPitchRef.current, arenaMap);
+          camera.position.set(camRes.camX, camRes.camY, camRes.camZ);
+          camera.lookAt(camRes.lookX, camRes.lookY, camRes.lookZ);
+        }
+      } else {
+        const camRes = computeClashCamera(p, camYawRef.current, camPitchRef.current, arenaMap);
+        camera.position.set(camRes.camX, camRes.camY, camRes.camZ);
+        camera.lookAt(camRes.lookX, camRes.lookY, camRes.lookZ);
+      }
+
+      renderer.render(scene, camera);
+
+      // Throttled HUD sync (~15Hz) so React stays silky smooth
+      if (now - lastHudSyncRef.current >= 66) {
+        lastHudSyncRef.current = now;
+        const sb = sq.arenaScoreboard;
+        let winnerText: string | null = null;
+        if (sb?.matchOver) {
+          winnerText =
+            sb.format === 'ffa'
+              ? `${sb.winnerName || 'Winner'} Won!`
+              : sb.winnerTeam === p.team
+                ? 'Victory!'
+                : 'Defeat';
+        }
+        setHud({
+          hp: p.hp,
+          maxHp: p.maxHp,
+          alive: p.alive,
+          respawnTimer: p.respawnTimer,
+          weapon: p.weapon,
+          team: p.team,
+          kills: p.kills,
+          deaths: p.deaths,
+          shotsFired: p.shotsFired,
+          crouching: p.crouching,
+          ads: p.ads,
+          pushCooldown: p.pushCooldown,
+          inPushRange: Boolean(pushMatch),
+          remoteCount: liveRemoteIds.size,
+          teamAScore: sb?.teamAScore ?? 0,
+          teamBScore: sb?.teamBScore ?? 0,
+          targetKills: sb?.targetKills ?? getShootFormatMeta(effectiveFormat).targetKills,
+          matchOver: Boolean(sb?.matchOver),
+          winnerText,
+          hitMarker: hitMarkerRef.current?.kind ?? null,
+          damageFlash: p.damageFlashTimer > 0,
+          px: p.x,
+          py: p.y,
+          pz: p.z,
+          camYaw: camYawRef.current,
+          camPitch: camPitchRef.current,
+          format: effectiveFormat,
+          spectatingName: activeSpectateName,
+          spectatingHp: activeSpectateHp,
+          spectatingTeam: activeSpectateTeam,
+          killedByName: killedByRef.current?.name ?? null,
+          killedByWeapon: killedByRef.current?.weapon ?? null,
+          waitingRoundReset: waitingRoundResetRef.current || Boolean(sb?.roundOver),
+          teammatesAlive: teammatesAliveCount,
+          aliveSpectateCount,
+          roundNumber: sb?.roundNumber ?? 1,
+          roundOver: Boolean(sb?.roundOver),
+          roundWinnerName: sb?.roundWinnerName ?? null,
+        });
+      }
+      framePacer.scheduleNext(animate);
+    };
+
+    framePacer.scheduleNext(animate);
+
+    return () => {
+      disposed = true;
+      framePacer.cancel();
+      window.removeEventListener('resize', handleResize);
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost, false);
+      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored, false);
+      localWeaponSwapRef.current = null;
+      spawnTracerRef.current = null;
+      spawnSparksRef.current = null;
+      for (const entry of remoteRigs.values()) {
+        entry.weaponMesh?.dispose();
+        entry.label.dispose();
+        entry.rig.dispose();
+      }
+      localWeapon?.dispose();
+      localRig.dispose();
+      arenaScene.dispose();
+      skyDome.dispose();
+      textures.dispose();
+      envTarget.dispose();
+      pmrem.dispose();
+      sparkGeo.dispose();
+      for (const sp of sparks) (sp.mesh.material as THREE.Material).dispose();
+      for (const tr of tracers) {
+        tr.line.geometry.dispose();
+        tr.mat.dispose();
+      }
+      renderer.dispose();
+      if (renderer.domElement.parentNode === mount) mount.removeChild(renderer.domElement);
+    };
+  }, [selectedCharacter, graphics.quality, graphics.fpsCap, initialWeapon, effectiveFormat, respawnLocalPlayer]);
+
+  // Camera drag-to-look (mouse or touch anywhere outside controls)
+  const handleLookDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button === 2) {
+      heldRef.current.ads = true;
+      return;
+    }
+    if (e.button === 0 && e.pointerType === 'mouse') {
+      heldRef.current.fire = true;
+      edgesRef.current.firePressed = true;
+    }
+    if (lookPointerIdRef.current !== null) return;
+    lookPointerIdRef.current = e.pointerId;
+    lookLastRef.current = { x: e.clientX, y: e.clientY };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleLookMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (lookPointerIdRef.current !== e.pointerId) return;
+    if (editingHud) return;
+    const rawDx = e.clientX - lookLastRef.current.x;
+    const rawDy = e.clientY - lookLastRef.current.y;
+    lookLastRef.current = { x: e.clientX, y: e.clientY };
+    const { dx, dy } = mapScreenDeltaToLandscape(rawDx, rawDy);
+    const hl = hudLayoutRef.current;
+    const sens = playerRef.current?.ads ? 0.0042 * hl.adsSens : 0.0062 * hl.lookSens;
+    camYawRef.current -= dx * sens;
+    camPitchRef.current = Math.max(-0.55, Math.min(0.65, camPitchRef.current + dy * sens));
+  };
+
+  const handleLookEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button === 2) {
+      heldRef.current.ads = false;
+      return;
+    }
+    if (e.button === 0 && e.pointerType === 'mouse') {
+      heldRef.current.fire = false;
+    }
+    if (lookPointerIdRef.current === e.pointerId) {
+      lookPointerIdRef.current = null;
+    }
+  };
+
+  // Analog Fire + Aim stick handlers (hold & drag in any direction to fire and steer aim)
+  const handleFireDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (editingHud) {
+      handleHudDragStart('fire', e);
+      return;
+    }
+    e.stopPropagation();
+    if (firePointerIdRef.current !== null && firePointerIdRef.current !== e.pointerId) return;
+    firePointerIdRef.current = e.pointerId;
+    fireOriginRef.current = { x: e.clientX, y: e.clientY };
+    fireLastRef.current = { x: e.clientX, y: e.clientY };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture unsupported
+    }
+    heldRef.current.fire = true;
+    edgesRef.current.firePressed = true;
+  };
+
+  const handleFireMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (editingHud) {
+      handleHudDragMove(e);
+      return;
+    }
+    if (firePointerIdRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    const rawDx = e.clientX - fireLastRef.current.x;
+    const rawDy = e.clientY - fireLastRef.current.y;
+    fireLastRef.current = { x: e.clientX, y: e.clientY };
+    const { dx, dy } = mapScreenDeltaToLandscape(rawDx, rawDy);
+    const hl = hudLayoutRef.current;
+    const sens = playerRef.current?.ads ? 0.0044 * hl.adsSens : 0.0068 * hl.lookSens;
+    camYawRef.current -= dx * sens;
+    camPitchRef.current = Math.max(-0.55, Math.min(0.65, camPitchRef.current + dy * sens));
+
+    if (fireKnobRef.current) {
+      const mappedOff = mapScreenDeltaToLandscape(
+        e.clientX - fireOriginRef.current.x,
+        e.clientY - fireOriginRef.current.y
+      );
+      const dist = Math.hypot(mappedOff.dx, mappedOff.dy);
+      const maxR = 16;
+      const scale = dist > maxR && dist > 0 ? maxR / dist : 1;
+      fireKnobRef.current.style.transform = `translate(${mappedOff.dx * scale}px, ${mappedOff.dy * scale}px)`;
+    }
+  };
+
+  const handleFireEnd = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (editingHud) {
+      handleHudDragEnd(e);
+      return;
+    }
+    if (firePointerIdRef.current !== null && firePointerIdRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    firePointerIdRef.current = null;
+    heldRef.current.fire = false;
+    if (fireKnobRef.current) {
+      fireKnobRef.current.style.transform = 'translate(0px, 0px)';
+    }
+  };
+
+  // Custom HUD drag handlers (correctly remapped under 90° CSS landscape rotation)
+  const handleHudDragStart = (id: ClashHudControlId, e: ReactPointerEvent<HTMLElement>) => {
+    if (!editingHud) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture unsupported
+    }
+    setSelectedHudCtrl(id);
+    hudDragRef.current = {
+      id,
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originCfg: { ...hudLayoutRef.current.controls[id] },
+    };
+  };
+
+  const handleHudDragMove = (e: ReactPointerEvent<HTMLElement>) => {
+    const drag = hudDragRef.current;
+    if (!drag || !editingHud || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    const mapped = mapScreenDeltaToLandscape(e.clientX - drag.startX, e.clientY - drag.startY);
+    const cw = viewportRef.current?.clientWidth || window.innerWidth;
+    const ch = viewportRef.current?.clientHeight || window.innerHeight;
+    const nextCfg = applyHudDragDelta(drag.originCfg, mapped.dx, mapped.dy, cw, ch);
+    setHudLayout((prev) => ({
+      ...prev,
+      preset: 'custom',
+      controls: {
+        ...prev.controls,
+        [drag.id]: nextCfg,
+      },
+    }));
+  };
+
+  const handleHudDragEnd = (e: ReactPointerEvent<HTMLElement>) => {
+    const drag = hudDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    hudDragRef.current = null;
+    saveClashHudLayout(hudLayoutRef.current);
+  };
+
+  const getControlStyle = (id: ClashHudControlId) => {
+    const cfg = hudLayout.controls[id];
+    return {
+      left: `${cfg.xPct}%`,
+      top: `${cfg.yPct}%`,
+      transform: `translate(-50%, -50%) scale(${cfg.scale})`,
+      opacity: editingHud ? Math.max(0.55, cfg.opacity) : cfg.opacity,
+      zIndex: editingHud ? (selectedHudCtrl === id ? 55 : 50) : 30,
+    };
+  };
+
+  const getEditRingClass = (id: ClashHudControlId) => {
+    if (!editingHud) return '';
+    return selectedHudCtrl === id
+      ? 'ring-2 ring-[var(--color-sunset-gold)] ring-offset-2 ring-offset-[#120b22]/80 cursor-move'
+      : 'ring-1 ring-dashed ring-[var(--color-neon-cyan)]/75 cursor-move';
+  };
+
+  // Virtual thumbstick handlers
+  const handleJoyDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (editingHud) {
+      handleHudDragStart('joystick', e);
+      return;
+    }
+    e.stopPropagation();
+    joyPointerIdRef.current = e.pointerId;
+    const rect = e.currentTarget.getBoundingClientRect();
+    joyOriginRef.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    updateJoy(e.clientX, e.clientY);
+  };
+  const updateJoy = (cx: number, cy: number) => {
+    const { dx, dy } = mapScreenDeltaToLandscape(
+      cx - joyOriginRef.current.x,
+      cy - joyOriginRef.current.y
+    );
+    const len = Math.hypot(dx, dy);
+    const clamped = Math.min(JOYSTICK_MAX_PX, len);
+    const nx = len > 1 ? (dx / len) * clamped : 0;
+    const ny = len > 1 ? (dy / len) * clamped : 0;
+    joyVecRef.current = { x: nx / JOYSTICK_MAX_PX, y: ny / JOYSTICK_MAX_PX };
+    setJoyKnob({ x: nx, y: ny, active: true });
+  };
+  const handleJoyMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (editingHud) {
+      handleHudDragMove(e);
+      return;
+    }
+    if (joyPointerIdRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    updateJoy(e.clientX, e.clientY);
+  };
+  const handleJoyEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (editingHud) {
+      handleHudDragEnd(e);
+      return;
+    }
+    if (joyPointerIdRef.current !== e.pointerId) return;
+    e.stopPropagation();
+    joyPointerIdRef.current = null;
+    joyVecRef.current = { x: 0, y: 0 };
+    setJoyKnob({ x: 0, y: 0, active: false });
+  };
+
+  const openHudEditor = useCallback(() => {
+    setPaused(false);
+    setEditingHud(true);
+    heldRef.current.fire = false;
+    heldRef.current.jump = false;
+    joyVecRef.current = { x: 0, y: 0 };
+    setJoyKnob({ x: 0, y: 0, active: false });
+  }, []);
+
+  const activeWeaponDef = getWeaponById(hud.weapon);
+  const maxPlayers = getMaxPlayersForFormat(effectiveFormat);
+  const hpPct = Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100));
+  const pushReady = hud.pushCooldown <= 0.02;
+
+  return (
+    <LandscapeGuard>
+      <div
+        ref={viewportRef}
+        className="fixed inset-0 z-50 bg-[#120b22] overflow-hidden select-none"
+        data-testid="clash-viewport"
+        data-weapon={hud.weapon}
+        data-hp={String(Math.round(hud.hp))}
+        data-ammo="infinite"
+        data-format={effectiveFormat}
+        data-player-x={hud.px.toFixed(2)}
+        data-player-y={hud.py.toFixed(2)}
+        data-player-z={hud.pz.toFixed(2)}
+        data-cam-yaw={hud.camYaw.toFixed(3)}
+        data-cam-pitch={hud.camPitch.toFixed(3)}
+        data-shots-fired={String(hud.shotsFired)}
+        data-crouching={hud.crouching ? 'true' : 'false'}
+        data-ads={hud.ads ? 'true' : 'false'}
+        data-ws-connected={squad.wsConnected ? 'true' : 'false'}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        {/* 3D WebGL Canvas */}
+        <div
+          ref={mountRef}
+          data-testid="clash-canvas"
+          className="w-full h-full block touch-none cursor-crosshair"
+          onPointerDown={handleLookDown}
+          onPointerMove={handleLookMove}
+          onPointerUp={handleLookEnd}
+          onPointerCancel={handleLookEnd}
+        />
+
+        {/* Subtle damage vignette flash */}
+        {hud.damageFlash && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-20"
+            style={{
+              boxShadow: 'inset 0 0 90px rgba(244,63,94,0.68)',
+            }}
+          />
+        )}
+
+        {/* Alignment Grid Overlay when customizing controls */}
+        {editingHud && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-40"
+            style={{
+              backgroundColor: 'rgba(10, 6, 22, 0.42)',
+              backgroundImage:
+                'linear-gradient(to right, rgba(56,189,248,0.14) 1px, transparent 1px), linear-gradient(to bottom, rgba(56,189,248,0.14) 1px, transparent 1px)',
+              backgroundSize: '48px 48px',
+            }}
+          />
+        )}
+
+        {/* Center Crosshair + Hit Marker X + Floating Damage */}
+        {hud.alive && !paused && !editingHud && !hud.matchOver && (
+          <div className="pointer-events-none fixed inset-0 z-20 flex items-center justify-center">
+            <div className="relative flex items-center justify-center">
+              {/* Crisp 4-tick Free Fire reticle */}
+              <span
+                className={`absolute w-1 h-1 rounded-full ${
+                  hud.ads ? 'bg-[#fbbf24]' : 'bg-white'
+                }`}
+              />
+              <span
+                className={`absolute -top-3.5 h-2 w-[2px] ${
+                  hud.ads ? 'bg-[#fbbf24]' : 'bg-white/90'
+                }`}
+              />
+              <span
+                className={`absolute -bottom-3.5 h-2 w-[2px] ${
+                  hud.ads ? 'bg-[#fbbf24]' : 'bg-white/90'
+                }`}
+              />
+              <span
+                className={`absolute -left-3.5 w-2 h-[2px] ${
+                  hud.ads ? 'bg-[#fbbf24]' : 'bg-white/90'
+                }`}
+              />
+              <span
+                className={`absolute -right-3.5 w-2 h-[2px] ${
+                  hud.ads ? 'bg-[#fbbf24]' : 'bg-white/90'
+                }`}
+              />
+
+              {/* Hit marker X on confirmed hit */}
+              {hud.hitMarker && (
+                <svg
+                  width="28"
+                  height="28"
+                  viewBox="0 0 28 28"
+                  className="absolute"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M5 5l6 6M23 5l-6 6M5 23l6-6M23 23l-6-6"
+                    stroke={hud.hitMarker === 'head' ? '#f43f5e' : '#fef08a'}
+                    strokeWidth="2.8"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              )}
+
+              {/* Floating Damage Popup */}
+              {damagePopup && (
+                <span
+                  className={`absolute -top-11 font-display text-2xl font-black tracking-tight drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)] ${
+                    damagePopup.headshot ? 'text-[#fb7185]' : 'text-[#fde047]'
+                  }`}
+                >
+                  {damagePopup.headshot ? `HS -${damagePopup.amount}` : `-${damagePopup.amount}`}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Top Bar: Scoreboard (center) + Utility Controls (right) + Kill Feed (left) */}
+        {!editingHud && (
+        <div className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-2.5 sm:p-3.5">
+          {/* Left: Mode badge + Room code waiting pill */}
+          <div className="flex flex-col gap-1.5 min-w-0">
+            <div className="hud-surface rounded-lg px-2.5 py-1 flex items-center gap-2 border border-white/15">
+              <span className="font-display text-sm font-extrabold uppercase tracking-wider text-[var(--color-sunset-gold)]">
+                {effectiveFormat.toUpperCase()}
+              </span>
+              <span className="text-[11px] font-mono-tabular text-[var(--color-sand-cream)]">
+                {hud.kills}K / {hud.deaths}D
+              </span>
+              {squad.roomCode && (
+                <span className="text-[10px] font-mono-tabular text-[var(--color-neon-cyan)]">
+                  · {squad.roomCode}
+                </span>
+              )}
+            </div>
+
+            {hud.remoteCount === 0 && (
+              <div className="hud-surface rounded-lg px-2.5 py-1 border border-[var(--color-neon-cyan)]/30 text-[10px] font-mono-tabular text-[var(--color-neon-cyan)] inline-flex items-center gap-1.5">
+                <Users className="w-3 h-3" />
+                {squad.roomCode
+                  ? `Waiting (${hud.remoteCount + 1}/${maxPlayers}) · ${squad.roomCode}`
+                  : 'Practice Arena · Shoot cover!'}
+              </div>
+            )}
+          </div>
+
+          {/* Center: Team / FFA Scoreboard */}
+          <div className="hud-surface rounded-xl px-3.5 py-1.5 border border-white/15 flex items-center gap-3 shadow-lg">
+            {effectiveFormat === 'ffa' ? (
+              <div className="flex items-center gap-2 font-mono-tabular text-xs font-bold">
+                <span className="text-[var(--color-sunset-gold)]">FFA</span>
+                <span className="text-white">{hud.kills}</span>
+                <span className="text-[var(--color-sand-dim)]">/ {hud.targetKills}</span>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#38bdf8]" />
+                  <span className="font-display text-xl font-black text-[#38bdf8] leading-none">
+                    {hud.teamAScore}
+                  </span>
+                </div>
+                <span className="text-[10px] font-mono-tabular text-[var(--color-sand-dim)] uppercase">
+                  First {hud.targetKills}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-display text-xl font-black text-[#f43f5e] leading-none">
+                    {hud.teamBScore}
+                  </span>
+                  <span className="w-2 h-2 rounded-full bg-[#f43f5e]" />
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Right: Mic / Audio / Pause */}
+          <div className="pointer-events-auto flex items-center gap-1.5">
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                e.currentTarget.blur();
+                try {
+                  voice.unlockAudio();
+                  if (mic.active) mic.toggleMute();
+                  else void mic.startMic().catch(() => {});
+                } catch {
+                  // Never allow voice errors to crash gameplay
+                }
+              }}
+              aria-label="Toggle microphone"
+              className="hud-surface w-9 h-9 rounded-lg flex items-center justify-center border border-white/15 text-[var(--color-sand-cream)]"
+            >
+              {mic.active && !mic.muted ? (
+                <Mic className="w-4 h-4 text-[var(--color-neon-cyan)]" />
+              ) : (
+                <MicOff className="w-4 h-4 text-[var(--color-sand-muted)]" />
+              )}
+            </button>
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => {
+                setMuted((prev) => {
+                  zanqaAudio.muted = !prev;
+                  return !prev;
+                });
+              }}
+              aria-label="Toggle sound"
+              className="hud-surface w-9 h-9 rounded-lg flex items-center justify-center border border-white/15 text-[var(--color-sand-cream)]"
+            >
+              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              data-testid="clash-open-hud-editor"
+              onClick={openHudEditor}
+              aria-label="Customize controls"
+              title="Customize controls"
+              className="hud-surface w-9 h-9 rounded-lg flex items-center justify-center border border-white/15 text-[var(--color-neon-cyan)] hover:border-[var(--color-neon-cyan)]/60"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              data-testid="clash-fullscreen-toggle"
+              onClick={toggleFullscreen}
+              aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+              title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+              className="hud-surface w-9 h-9 rounded-lg flex items-center justify-center border border-white/15 text-[#38bdf8] hover:border-[#38bdf8]/60"
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPaused((p) => !p)}
+              aria-label="Pause"
+              className="hud-surface w-9 h-9 rounded-lg flex items-center justify-center border border-white/15 text-[var(--color-sunset-amber)]"
+            >
+              <Pause className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+        )}
+
+        {/* Compact Kill Feed (top-right under buttons) */}
+        {!editingHud && killFeed.length > 0 && (
+          <div className="pointer-events-none fixed right-3 top-14 z-30 flex flex-col items-end gap-1">
+            {killFeed.map((kf) => (
+              <div
+                key={kf.id}
+                className="hud-surface rounded-md px-2 py-0.5 text-[10px] font-mono-tabular border border-white/10 text-[var(--color-sand-cream)]"
+              >
+                <span className="text-[var(--color-sunset-amber)] font-bold">{kf.attacker}</span>
+                <span className="mx-1 text-[var(--color-sand-dim)]">
+                  [{kf.weapon}
+                  {kf.headshot ? ' HS' : ''}]
+                </span>
+                <span className="text-[#fb7185] font-bold">{kf.target}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Customizable HP Bar + Infinite Ammo Weapon Switcher */}
+        <div
+          data-testid="clash-ctrl-weapons"
+          style={getControlStyle('weapons')}
+          onPointerDown={(e) => {
+            if (editingHud) handleHudDragStart('weapons', e);
+          }}
+          onPointerMove={handleHudDragMove}
+          onPointerUp={handleHudDragEnd}
+          onPointerCancel={handleHudDragEnd}
+          className={`pointer-events-auto absolute flex flex-col items-center gap-1.5 rounded-xl p-1 touch-none ${getEditRingClass('weapons')}`}
+        >
+          {editingHud && (
+            <span className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-[#0f0a1c]/90 border border-white/20 text-[8px] font-mono-tabular uppercase tracking-wider text-[var(--color-neon-cyan)]">
+              {CLASH_HUD_LABELS.weapons}
+            </span>
+          )}
+          {/* HP Bar */}
+          <div className={`hud-surface rounded-lg px-2.5 py-1 border border-white/15 flex items-center gap-2 min-w-[168px] ${editingHud ? 'pointer-events-none' : ''}`}>
+            <span className="font-mono-tabular text-[11px] font-bold text-white w-8">
+              {Math.round(hud.hp)}
+            </span>
+            <div className="h-2 flex-1 rounded-full bg-white/15 overflow-hidden">
+              <div
+                className="h-full transition-all duration-100"
+                style={{
+                  width: `${hpPct}%`,
+                  backgroundColor: hpPct > 50 ? '#22c55e' : hpPct > 25 ? '#f59e0b' : '#f43f5e',
+                }}
+              />
+            </div>
+            <span className="font-mono-tabular text-[11px] font-bold text-[var(--color-sunset-gold)]">
+              ∞
+            </span>
+          </div>
+
+          {/* Weapon Slots (AK-47 / UMP / MP40 — Infinite Ammo) */}
+          <div className={`flex items-center gap-1.5 ${editingHud ? 'pointer-events-none' : ''}`} role="group" aria-label="Select weapon">
+            {WEAPON_LIST.map((w, idx) => {
+              const active = hud.weapon === w.id;
+              return (
+                <button
+                  key={w.id}
+                  type="button"
+                  data-testid={`weapon-${w.id}`}
+                  onClick={() => {
+                    if (!editingHud) switchWeapon(w.id);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-display font-bold tracking-wide inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-[#1f1636] text-white border-[var(--color-sunset-gold)] shadow-[0_0_14px_rgba(245,158,11,0.35)]'
+                      : 'hud-surface text-[var(--color-sand-muted)] border-white/12 hover:text-white'
+                  }`}
+                >
+                  <span className="text-[9px] font-mono-tabular opacity-65">{idx + 1}</span>
+                  <span>{w.shortName}</span>
+                  <span
+                    className="text-[10px] font-mono-tabular font-bold"
+                    style={{ color: active ? activeWeaponDef.accentHex : undefined }}
+                  >
+                    ∞
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Customizable Virtual 360° Movement Joystick */}
+        <div
+          data-testid="clash-joystick"
+          style={getControlStyle('joystick')}
+          onPointerDown={handleJoyDown}
+          onPointerMove={handleJoyMove}
+          onPointerUp={handleJoyEnd}
+          onPointerCancel={handleJoyEnd}
+          className={`pointer-events-auto absolute w-24 h-24 sm:w-28 sm:h-28 rounded-full hud-surface border border-white/22 flex items-center justify-center touch-none ${getEditRingClass('joystick')}`}
+        >
+          {editingHud && (
+            <span className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-[#0f0a1c]/90 border border-white/20 text-[8px] font-mono-tabular uppercase tracking-wider text-[var(--color-neon-cyan)]">
+              {CLASH_HUD_LABELS.joystick}
+            </span>
+          )}
+          <span
+            aria-hidden="true"
+            className={`w-10 h-10 sm:w-12 sm:h-12 rounded-full border-2 transition-colors ${
+              joyKnob.active
+                ? 'bg-[var(--color-sunset-gold)]/90 border-white'
+                : 'bg-white/22 border-white/45'
+            }`}
+            style={{
+              transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)`,
+            }}
+          />
+        </div>
+
+        {/* Customizable Combat Action Controls (Free Fire circular radial defaults) */}
+        {/* RUN / DASH (جرا) */}
+        <button
+          type="button"
+          data-testid="clash-dash"
+          aria-label="Run dash (Shift)"
+          style={getControlStyle('dash')}
+          onPointerDown={(e) => {
+            if (editingHud) {
+              handleHudDragStart('dash', e);
+              return;
+            }
+            e.stopPropagation();
+            edgesRef.current.dashPressed = true;
+          }}
+          onPointerMove={handleHudDragMove}
+          onPointerUp={handleHudDragEnd}
+          onPointerCancel={handleHudDragEnd}
+          className={`pointer-events-auto absolute w-11 h-11 sm:w-12 sm:h-12 rounded-full hud-surface border border-[var(--color-neon-cyan)]/55 flex flex-col items-center justify-center text-[var(--color-neon-cyan)] active:scale-95 shadow-lg touch-none ${getEditRingClass('dash')}`}
+        >
+          {editingHud && (
+            <span className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 px-1 py-0.5 rounded bg-[#0f0a1c]/90 border border-white/20 text-[7px] font-mono-tabular uppercase text-[var(--color-neon-cyan)]">
+              {CLASH_HUD_LABELS.dash}
+            </span>
+          )}
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="15" cy="4.5" r="2" fill="currentColor" stroke="none" />
+            <path d="M5 12h4l2.5-3.5 3.2 2.2 2.8-.7" />
+            <path d="M11.5 11.5 9.5 16 5.5 19" />
+            <path d="m11.5 11.5 3.8 2.2L14 19.5" />
+          </svg>
+        </button>
+
+        {/* JUMP (تنقاز) */}
+        <button
+          type="button"
+          data-testid="clash-jump"
+          aria-label="Jump (Space)"
+          style={getControlStyle('jump')}
+          onPointerDown={(e) => {
+            if (editingHud) {
+              handleHudDragStart('jump', e);
+              return;
+            }
+            e.stopPropagation();
+            edgesRef.current.jumpPressed = true;
+            heldRef.current.jump = true;
+          }}
+          onPointerMove={handleHudDragMove}
+          onPointerUp={(e) => {
+            if (editingHud) {
+              handleHudDragEnd(e);
+              return;
+            }
+            e.stopPropagation();
+            edgesRef.current.jumpReleased = true;
+            heldRef.current.jump = false;
+          }}
+          onPointerCancel={(e) => {
+            if (editingHud) {
+              handleHudDragEnd(e);
+              return;
+            }
+            heldRef.current.jump = false;
+          }}
+          className={`pointer-events-auto absolute w-12 h-12 sm:w-[54px] sm:h-[54px] rounded-full hud-surface border border-[var(--color-sunset-amber)]/60 flex items-center justify-center text-[var(--color-sunset-amber)] active:scale-95 shadow-lg touch-none ${getEditRingClass('jump')}`}
+        >
+          {editingHud && (
+            <span className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 px-1 py-0.5 rounded bg-[#0f0a1c]/90 border border-white/20 text-[7px] font-mono-tabular uppercase text-[var(--color-neon-cyan)]">
+              {CLASH_HUD_LABELS.jump}
+            </span>
+          )}
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="5.5" r="2" fill="currentColor" stroke="none" />
+            <path d="M7 10.5 12 8.5l5 2" />
+            <path d="M12 8.5v5.5" />
+            <path d="m9.5 14-2 4.5" />
+            <path d="m14.5 14 2.5 3.5" />
+            <path d="M19 7v-3m0 0-2 2m2-2 2 2" strokeWidth="1.8" />
+          </svg>
+        </button>
+
+        {/* CROUCH (جلوس) */}
+        <button
+          type="button"
+          data-testid="clash-crouch"
+          aria-label="Crouch (C)"
+          style={getControlStyle('crouch')}
+          onPointerDown={(e) => {
+            if (editingHud) {
+              handleHudDragStart('crouch', e);
+              return;
+            }
+            e.stopPropagation();
+            heldRef.current.crouch = !heldRef.current.crouch;
+          }}
+          onPointerMove={handleHudDragMove}
+          onPointerUp={handleHudDragEnd}
+          onPointerCancel={handleHudDragEnd}
+          className={`pointer-events-auto absolute w-12 h-12 sm:w-[54px] sm:h-[54px] rounded-full border flex items-center justify-center active:scale-95 shadow-lg touch-none transition-colors ${
+            hud.crouching && !editingHud
+              ? 'bg-[var(--color-neon-cyan)] border-white text-[#062032]'
+              : 'hud-surface border-white/30 text-[var(--color-sand-cream)]'
+          } ${getEditRingClass('crouch')}`}
+        >
+          {editingHud && (
+            <span className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 px-1 py-0.5 rounded bg-[#0f0a1c]/90 border border-white/20 text-[7px] font-mono-tabular uppercase text-[var(--color-neon-cyan)]">
+              {CLASH_HUD_LABELS.crouch}
+            </span>
+          )}
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="13" cy="6.5" r="2" fill="currentColor" stroke="none" />
+            <path d="M12 10 9.5 14.5l5 1.2L16 20" />
+            <path d="M9.5 14.5 7 19.5" />
+            <path d="m11.5 10.5 4.2 1.8" />
+          </svg>
+        </button>
+
+        {/* ADS SCOPE */}
+        <button
+          type="button"
+          data-testid="clash-ads"
+          aria-label="Scope ADS (Q)"
+          style={getControlStyle('ads')}
+          onPointerDown={(e) => {
+            if (editingHud) {
+              handleHudDragStart('ads', e);
+              return;
+            }
+            e.stopPropagation();
+            heldRef.current.ads = !heldRef.current.ads;
+          }}
+          onPointerMove={handleHudDragMove}
+          onPointerUp={handleHudDragEnd}
+          onPointerCancel={handleHudDragEnd}
+          className={`pointer-events-auto absolute w-11 h-11 sm:w-12 sm:h-12 rounded-full border flex items-center justify-center active:scale-95 shadow-lg touch-none transition-colors ${
+            hud.ads && !editingHud
+              ? 'bg-[var(--color-sunset-gold)] border-white text-[#160e05]'
+              : 'hud-surface border-white/30 text-[var(--color-sand-cream)]'
+          } ${getEditRingClass('ads')}`}
+        >
+          {editingHud && (
+            <span className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 px-1 py-0.5 rounded bg-[#0f0a1c]/90 border border-white/20 text-[7px] font-mono-tabular uppercase text-[var(--color-neon-cyan)]">
+              {CLASH_HUD_LABELS.ads}
+            </span>
+          )}
+          <Crosshair className="w-5 h-5" />
+        </button>
+
+        {/* PUSH */}
+        <button
+          type="button"
+          data-testid="clash-push"
+          aria-label="Push opponent (F)"
+          style={getControlStyle('push')}
+          onPointerDown={(e) => {
+            if (editingHud) {
+              handleHudDragStart('push', e);
+              return;
+            }
+            e.stopPropagation();
+            edgesRef.current.pushPressed = true;
+          }}
+          onPointerMove={handleHudDragMove}
+          onPointerUp={handleHudDragEnd}
+          onPointerCancel={handleHudDragEnd}
+          className={`pointer-events-auto absolute w-11 h-11 sm:w-12 sm:h-12 rounded-full border flex flex-col items-center justify-center text-[9px] font-display font-extrabold uppercase leading-none active:scale-95 shadow-lg touch-none transition-colors ${
+            hud.inPushRange && pushReady && !editingHud
+              ? 'bg-[#e84a27] border-[#ffd166] text-white'
+              : 'bg-[#2a181f]/90 border-[#ff6b4a]/70 text-[#ffd2be]'
+          } ${getEditRingClass('push')}`}
+        >
+          {editingHud && (
+            <span className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 px-1 py-0.5 rounded bg-[#0f0a1c]/90 border border-white/20 text-[7px] font-mono-tabular uppercase text-[var(--color-neon-cyan)]">
+              {CLASH_HUD_LABELS.push}
+            </span>
+          )}
+          <span>PUSH</span>
+          <span className="text-[7px] font-mono-tabular opacity-80 mt-0.5">
+            {pushReady ? '[F]' : `${hud.pushCooldown.toFixed(0)}s`}
+          </span>
+        </button>
+
+        {/* ANALOG FIRE + AIM STICK */}
+        <button
+          type="button"
+          data-testid="clash-fire"
+          aria-label="Fire and drag to aim"
+          style={getControlStyle('fire')}
+          onPointerDown={handleFireDown}
+          onPointerMove={handleFireMove}
+          onPointerUp={handleFireEnd}
+          onPointerCancel={handleFireEnd}
+          onLostPointerCapture={handleFireEnd}
+          className={`pointer-events-auto absolute w-[76px] h-[76px] sm:w-[86px] sm:h-[86px] rounded-full bg-[#1a0f1e]/60 border border-[#f97316]/60 flex items-center justify-center touch-none ${
+            editingHud ? getEditRingClass('fire') : 'cursor-grab active:cursor-grabbing'
+          }`}
+        >
+          {editingHud && (
+            <span className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-[#0f0a1c]/90 border border-white/20 text-[8px] font-mono-tabular uppercase text-[var(--color-sunset-gold)]">
+              {CLASH_HUD_LABELS.fire}
+            </span>
+          )}
+          {/* Cardinal aim guide ticks */}
+          <span className="pointer-events-none absolute top-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-[#fde68a]/70" />
+          <span className="pointer-events-none absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-[#fde68a]/70" />
+          <span className="pointer-events-none absolute left-1 top-1/2 -translate-y-1/2 w-1 h-1 rounded-full bg-[#fde68a]/70" />
+          <span className="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2 w-1 h-1 rounded-full bg-[#fde68a]/70" />
+
+          {/* Movable analog fire knob */}
+          <div
+            ref={fireKnobRef}
+            className="pointer-events-none w-[58px] h-[58px] sm:w-[66px] sm:h-[66px] rounded-full bg-gradient-to-br from-[#f97316] to-[#dc2626] border-2 border-[#fde68a] text-white font-display text-[11px] sm:text-xs font-black tracking-wider uppercase shadow-[0_0_24px_rgba(239,68,68,0.62)] flex flex-col items-center justify-center transition-transform duration-75 will-change-transform"
+          >
+            <Crosshair className="w-5 h-5" />
+            FIRE
+          </div>
+        </button>
+
+        {/* Custom HUD Editor Panel */}
+        {editingHud && (
+          <ClashHudEditorPanel
+            layout={hudLayout}
+            selectedControl={selectedHudCtrl}
+            onSelectControl={setSelectedHudCtrl}
+            onUpdateControl={(patch) => {
+              setHudLayout((prev) => {
+                const cur = prev.controls[selectedHudCtrl];
+                const next: ClashHudLayoutState = {
+                  ...prev,
+                  preset: 'custom',
+                  controls: {
+                    ...prev.controls,
+                    [selectedHudCtrl]: {
+                      xPct: patch.xPct ?? cur.xPct,
+                      yPct: patch.yPct ?? cur.yPct,
+                      scale: patch.scale ?? cur.scale,
+                      opacity: patch.opacity ?? cur.opacity,
+                    },
+                  },
+                };
+                saveClashHudLayout(next);
+                return next;
+              });
+            }}
+            onUpdateSensitivity={(patch) => {
+              setHudLayout((prev) => {
+                const next: ClashHudLayoutState = {
+                  ...prev,
+                  lookSens: patch.lookSens ?? prev.lookSens,
+                  adsSens: patch.adsSens ?? prev.adsSens,
+                };
+                saveClashHudLayout(next);
+                return next;
+              });
+            }}
+            onApplyPreset={(preset: ClashHudPresetId) => {
+              const base = createClashHudPreset(preset);
+              const next: ClashHudLayoutState = {
+                ...base,
+                lookSens: hudLayoutRef.current.lookSens,
+                adsSens: hudLayoutRef.current.adsSens,
+              };
+              setHudLayout(next);
+              saveClashHudLayout(next);
+            }}
+            onResetSelected={() => {
+              const base = createClashHudPreset('classic');
+              setHudLayout((prev) => {
+                const next: ClashHudLayoutState = {
+                  ...prev,
+                  controls: {
+                    ...prev.controls,
+                    [selectedHudCtrl]: base.controls[selectedHudCtrl],
+                  },
+                };
+                saveClashHudLayout(next);
+                return next;
+              });
+            }}
+            onResetAll={() => {
+              const def = createClashHudPreset('classic');
+              setHudLayout(def);
+              saveClashHudLayout(def);
+            }}
+            onSaveAndClose={() => {
+              saveClashHudLayout(hudLayoutRef.current);
+              setEditingHud(false);
+            }}
+          />
+        )}
+
+        {/* Brief Round Start / Round Over Banner */}
+        {roundBanner && !hud.matchOver && (
+          <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-40 rounded-xl bg-[#160f28]/90 border border-[var(--color-sunset-gold)]/60 px-4 py-1.5 shadow-xl text-center">
+            <p className="font-display text-lg font-black tracking-wide text-[var(--color-sunset-gold)] uppercase">
+              {roundBanner}
+            </p>
+          </div>
+        )}
+
+        {/* Kill-Cam & Squad Spectator Overlay */}
+        {!hud.alive && !hud.matchOver && (
+          <div
+            data-testid="clash-spectate-overlay"
+            className="pointer-events-none absolute inset-x-0 top-14 sm:top-16 z-40 flex flex-col items-center px-3"
+          >
+            <div className="pointer-events-auto rounded-2xl bg-[#130c22]/88 backdrop-blur-md border border-[#fb7185]/45 px-4 py-2.5 shadow-2xl flex items-center gap-3 min-w-[260px] max-w-[92%]">
+              {hud.aliveSpectateCount > 1 && (
+                <button
+                  type="button"
+                  data-testid="spectate-prev"
+                  aria-label="Watch previous player"
+                  onClick={() => {
+                    const aliveIds = [...squadRef.current.remoteStatesRef.current.entries()]
+                      .filter(([, pkt]) => pkt.alive !== false)
+                      .map(([id]) => id);
+                    spectateTargetIdRef.current = cycleSpectateTargetId(
+                      spectateTargetIdRef.current,
+                      aliveIds,
+                      -1
+                    );
+                  }}
+                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white shrink-0"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              )}
+
+              <div className="flex-1 text-center min-w-0">
+                <div className="inline-flex items-center gap-1.5 text-[10px] font-mono-tabular uppercase tracking-wider text-[#fb7185] font-bold">
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>
+                    {hud.spectatingName ? `Watching ${hud.spectatingName}` : 'Eliminated'}
+                  </span>
+                </div>
+
+                {hud.killedByName && (
+                  <p className="text-[11px] text-[var(--color-sand-cream)] truncate">
+                    Killed by <span className="font-bold text-[var(--color-sunset-amber)]">{hud.killedByName}</span>
+                    {hud.killedByWeapon ? ` · ${hud.killedByWeapon}` : ''}
+                  </p>
+                )}
+
+                {hud.spectatingName && (
+                  <div className="mt-1 h-1.5 w-full max-w-[160px] mx-auto rounded-full bg-white/15 overflow-hidden">
+                    <div
+                      className="h-full transition-all duration-100"
+                      style={{
+                        width: `${Math.max(0, Math.min(100, (hud.spectatingHp / CLASH_PLAYER_MAX_HP) * 100))}%`,
+                        backgroundColor: hud.spectatingTeam === 'A' ? '#38bdf8' : hud.spectatingTeam === 'B' ? '#f43f5e' : '#f59e0b',
+                      }}
+                    />
+                  </div>
+                )}
+
+                <p className="mt-1 font-mono-tabular text-[11px] font-semibold text-white">
+                  {hud.roundOver
+                    ? `${hud.roundWinnerName || 'Team'} wins Round ${hud.roundNumber} · Resetting…`
+                    : hud.waitingRoundReset
+                      ? `Waiting for round end · Teammates alive: ${hud.teammatesAlive}`
+                      : `Respawning in ${Math.max(0, hud.respawnTimer).toFixed(1)}s…`}
+                </p>
+              </div>
+
+              {hud.aliveSpectateCount > 1 && (
+                <button
+                  type="button"
+                  data-testid="spectate-next"
+                  aria-label="Watch next player"
+                  onClick={() => {
+                    const aliveIds = [...squadRef.current.remoteStatesRef.current.entries()]
+                      .filter(([, pkt]) => pkt.alive !== false)
+                      .map(([id]) => id);
+                    spectateTargetIdRef.current = cycleSpectateTargetId(
+                      spectateTargetIdRef.current,
+                      aliveIds,
+                      1
+                    );
+                  }}
+                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white shrink-0"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Match Over Victory / Defeat Overlay */}
+        {hud.matchOver && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          >
+            <div className="w-full max-w-sm rounded-2xl bg-[#161029] border border-white/18 p-6 text-center shadow-2xl">
+              <p className="text-xs font-mono-tabular uppercase tracking-wider text-[var(--color-sunset-amber)]">
+                {effectiveFormat.toUpperCase()} · Shoot Room
+              </p>
+              <h2 className="mt-1 font-display text-5xl font-black text-[var(--color-sand-cream)]">
+                {hud.winnerText || 'Match Over'}
+              </h2>
+              <div className="mt-5 flex justify-center gap-6 font-mono-tabular text-sm">
+                <div>
+                  <span className="block text-[10px] text-[var(--color-sand-dim)]">KILLS</span>
+                  <span className="text-2xl font-bold text-[#38bdf8]">{hud.kills}</span>
+                </div>
+                <div>
+                  <span className="block text-[10px] text-[var(--color-sand-dim)]">DEATHS</span>
+                  <span className="text-2xl font-bold text-[#fb7185]">{hud.deaths}</span>
+                </div>
+              </div>
+              <div className="mt-6 flex flex-col gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleRematch}
+                  className="w-full py-3 rounded-xl bg-[var(--color-sunset-gold)] text-[#160e05] font-display text-xl font-bold inline-flex items-center justify-center gap-2"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  Play Again
+                </button>
+                <button
+                  type="button"
+                  onClick={onExit}
+                  className="w-full py-2.5 rounded-xl border border-white/15 text-sm text-[var(--color-sand-muted)] hover:text-white"
+                >
+                  Home
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Pause Modal */}
+        {paused && !hud.matchOver && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          >
+            <div className="w-full max-w-xs rounded-2xl bg-[#161029] border border-white/18 p-6 text-center shadow-2xl">
+              <h2 className="font-display text-4xl font-extrabold text-[var(--color-sand-cream)]">
+                Shoot Room
+              </h2>
+              <p className="mt-1 text-xs font-mono-tabular text-[var(--color-sunset-amber)]">
+                {effectiveFormat.toUpperCase()} · Unlimited Ammo ∞
+              </p>
+              <div className="mt-5 space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPaused(false)}
+                  className="w-full py-3 rounded-lg bg-[var(--color-sunset-gold)] text-[#160e05] font-display text-xl font-bold inline-flex items-center justify-center gap-2"
+                >
+                  <Play className="w-4 h-4 fill-current" />
+                  Resume
+                </button>
+                <button
+                  type="button"
+                  onClick={openHudEditor}
+                  className="w-full py-2.5 rounded-lg bg-[#120d21] border border-[var(--color-neon-cyan)]/45 text-[var(--color-neon-cyan)] text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[var(--color-neon-cyan)]/10"
+                >
+                  <SlidersHorizontal className="w-4 h-4" />
+                  Customize Controls
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRematch}
+                  className="w-full py-2.5 rounded-lg bg-white/10 text-[var(--color-sand-cream)] text-sm font-semibold inline-flex items-center justify-center gap-2"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  Reset Match
+                </button>
+                <button
+                  type="button"
+                  onClick={onExit}
+                  className="w-full py-2.5 rounded-lg border border-white/15 text-[var(--color-sand-muted)] text-sm"
+                >
+                  Home
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </LandscapeGuard>
+  );
+}

@@ -1,0 +1,569 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(id) {
+      return id is string && id.size() >= 4 && id.size() <= 6 && id.matches('^[A-Z0-9]{4,6}$');
+    }
+
+    function isValidCharacter(ch) {
+      return ch is string && ch in ['youssef', 'mehdi', 'amine', 'salma'];
+    }
+
+    function roomPath(roomId) {
+      return /databases/$(database)/documents/rooms/$(roomId);
+    }
+
+    function isRoomMember(roomId) {
+      return isVerified() &&
+        exists(roomPath(roomId)) &&
+        request.auth.uid in get(roomPath(roomId)).data.memberIds;
+    }
+
+    // Validation Blueprint: SquadRoom
+    function isValidSquadRoom(data) {
+      return data.code is string &&
+        isValidRoomCode(data.code) &&
+        data.hostId is string &&
+        isValidId(data.hostId) &&
+        data.region is string &&
+        data.region.size() >= 1 &&
+        data.region.size() <= 40 &&
+        data.status is string &&
+        data.status in ['open', 'playing', 'expired'] &&
+        data.memberIds is list &&
+        data.memberIds.size() >= 0 &&
+        data.memberIds.size() <= 8 &&
+        (data.memberIds.size() == 0 || data.memberIds[0] is string) &&
+        data.collectedEchoIds is list &&
+        data.collectedEchoIds.size() <= 24 &&
+        (data.collectedEchoIds.size() == 0 || data.collectedEchoIds[0] is string) &&
+        data.matchStartedAtMs is number &&
+        data.matchStartedAtMs >= 0 &&
+        data.expiresAtMs is number &&
+        data.expiresAtMs > 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        (!('isPublic' in data) || data.isPublic is bool) &&
+        (!('levelId' in data) || (data.levelId is string && data.levelId.size() >= 1 && data.levelId.size() <= 40)) &&
+        (!('gameMode' in data) || (data.gameMode is string && data.gameMode in ['parkour', 'shoot', 'ronda'])) &&
+        (!('shootFormat' in data) || (data.shootFormat is string && data.shootFormat in ['1v1', '2v2', '4v4', 'ffa'])) &&
+        (!('targetKills' in data) || (data.targetKills is number && data.targetKills >= 1 && data.targetKills <= 50));
+    }
+
+    // Validation Blueprint: RoomMember
+    function isValidRoomMember(data) {
+      return data.uid is string &&
+        data.uid == request.auth.uid &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 24 &&
+        isValidCharacter(data.character) &&
+        data.echoes is number &&
+        data.echoes >= 0 &&
+        data.echoes <= 24 &&
+        data.muted is bool &&
+        data.ready is bool &&
+        data.x is number &&
+        data.x >= -200 &&
+        data.x <= 8500 &&
+        data.y is number &&
+        data.y >= -400 &&
+        data.y <= 1600 &&
+        data.facing is number &&
+        data.facing in [-1, 1] &&
+        (!('team' in data) || (data.team is string && data.team in ['A', 'B', 'ffa'])) &&
+        (!('weapon' in data) || (data.weapon is string && data.weapon in ['ak47', 'ump45', 'mp40'])) &&
+        data.joinedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: RoomMessage
+    function isValidRoomMessage(data) {
+      return data.senderId is string &&
+        data.senderId == request.auth.uid &&
+        data.senderName is string &&
+        data.senderName.size() >= 1 &&
+        data.senderName.size() <= 24 &&
+        isValidCharacter(data.character) &&
+        data.text is string &&
+        data.text.size() >= 1 &&
+        data.text.size() <= 160 &&
+        data.kind is string &&
+        data.kind in ['chat', 'ping', 'system'] &&
+        data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: RoomPing
+    function isValidRoomPing(data) {
+      return data.senderId is string &&
+        data.senderId == request.auth.uid &&
+        data.senderName is string &&
+        data.senderName.size() >= 1 &&
+        data.senderName.size() <= 24 &&
+        isValidCharacter(data.character) &&
+        data.label is string &&
+        data.label.size() >= 1 &&
+        data.label.size() <= 32 &&
+        data.x is number &&
+        data.x >= -200 &&
+        data.x <= 8500 &&
+        data.y is number &&
+        data.y >= -400 &&
+        data.y <= 1600 &&
+        data.createdAt is timestamp;
+    }
+
+    // SquadRoom rules
+    match /rooms/{roomId} {
+      // Exact room lookup by code so friends can validate expired/region/full status before joining
+      allow get: if isVerified() && isValidRoomCode(roomId);
+      // Allow listing rooms owned by user OR open public matchmaking rooms
+      allow list: if isVerified() && (
+        resource.data.hostId == request.auth.uid ||
+        (resource.data.isPublic == true && resource.data.status == 'open')
+      );
+
+      allow create: if isVerified() &&
+        isValidRoomCode(roomId) &&
+        incoming().keys().hasAll([
+          'code', 'hostId', 'region', 'status', 'memberIds',
+          'collectedEchoIds', 'matchStartedAtMs', 'expiresAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'code', 'hostId', 'region', 'status', 'memberIds',
+          'collectedEchoIds', 'matchStartedAtMs', 'expiresAtMs', 'createdAt', 'updatedAt',
+          'isPublic', 'levelId', 'gameMode', 'shootFormat', 'targetKills'
+        ]) &&
+        isValidSquadRoom(incoming()) &&
+        incoming().code == roomId &&
+        incoming().hostId == request.auth.uid &&
+        incoming().memberIds == [request.auth.uid] &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidRoomCode(roomId) &&
+        isValidSquadRoom(incoming()) &&
+        existing().status != 'expired' &&
+        incoming().code == existing().code &&
+        incoming().hostId == existing().hostId &&
+        incoming().region == existing().region &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Join room (caller adds only themselves, max 8)
+          (
+            !(request.auth.uid in existing().memberIds) &&
+            existing().memberIds.size() < 8 &&
+            incoming().memberIds.size() == existing().memberIds.size() + 1 &&
+            incoming().memberIds.hasAll(existing().memberIds) &&
+            request.auth.uid in incoming().memberIds &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'expiresAtMs', 'updatedAt'])
+          ) ||
+          // Action: Leave room (member removes only themselves; room stays alive until TTL)
+          (
+            request.auth.uid in existing().memberIds &&
+            incoming().memberIds.size() == existing().memberIds.size() - 1 &&
+            existing().memberIds.hasAll(incoming().memberIds) &&
+            !(request.auth.uid in incoming().memberIds) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'updatedAt'])
+          ) ||
+          // Action: Collect echo, update level/mode/format, or reset match (members only)
+          (
+            request.auth.uid in existing().memberIds &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'collectedEchoIds', 'matchStartedAtMs', 'status', 'expiresAtMs', 'updatedAt',
+              'levelId', 'gameMode', 'shootFormat', 'targetKills'
+            ])
+          )
+        );
+
+      // Host may delete their room if desired
+      allow delete: if isVerified() && isValidRoomCode(roomId) && existing().hostId == request.auth.uid;
+
+      // Subcollection: members (max 8)
+      match /members/{userId} {
+        allow get: if isRoomMember(roomId) && isValidId(userId);
+        allow list: if isRoomMember(roomId);
+
+        allow create: if isVerified() &&
+          isValidRoomCode(roomId) &&
+          isValidId(userId) &&
+          userId == request.auth.uid &&
+          incoming().keys().hasAll([
+            'uid', 'name', 'character', 'echoes', 'muted', 'ready', 'x', 'y', 'facing', 'joinedAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'uid', 'name', 'character', 'echoes', 'muted', 'ready', 'x', 'y', 'facing', 'joinedAt', 'updatedAt',
+            'team', 'weapon'
+          ]) &&
+          isValidRoomMember(incoming()) &&
+          incoming().joinedAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(roomPath(roomId)) &&
+          request.auth.uid in getAfter(roomPath(roomId)).data.memberIds;
+
+        allow update: if isRoomMember(roomId) &&
+          isValidId(userId) &&
+          userId == request.auth.uid &&
+          isValidRoomMember(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'character', 'echoes', 'muted', 'ready', 'x', 'y', 'facing', 'updatedAt',
+            'team', 'weapon'
+          ]);
+
+        allow delete: if isVerified() && isValidRoomCode(roomId) && isValidId(userId) && userId == request.auth.uid;
+      }
+
+      // Subcollection: messages
+      match /messages/{messageId} {
+        allow get: if isRoomMember(roomId) && isValidId(messageId);
+        allow list: if isRoomMember(roomId);
+
+        allow create: if isRoomMember(roomId) &&
+          isValidId(messageId) &&
+          incoming().keys().hasAll(['senderId', 'senderName', 'character', 'text', 'kind', 'createdAt']) &&
+          incoming().keys().hasOnly(['senderId', 'senderName', 'character', 'text', 'kind', 'createdAt']) &&
+          isValidRoomMessage(incoming()) &&
+          incoming().createdAt == request.time;
+
+        allow update, delete: if false;
+      }
+
+      // Subcollection: pings
+      match /pings/{pingId} {
+        allow get: if isRoomMember(roomId) && isValidId(pingId);
+        allow list: if isRoomMember(roomId);
+
+        allow create: if isRoomMember(roomId) &&
+          isValidId(pingId) &&
+          incoming().keys().hasAll(['senderId', 'senderName', 'character', 'label', 'x', 'y', 'createdAt']) &&
+          incoming().keys().hasOnly(['senderId', 'senderName', 'character', 'label', 'x', 'y', 'createdAt']) &&
+          isValidRoomPing(incoming()) &&
+          incoming().createdAt == request.time;
+
+        allow update, delete: if false;
+      }
+
+      // Validation Blueprint: VoiceSignal
+      function isValidVoiceSignal(data, roomId) {
+        return data.roomId is string &&
+          data.roomId == roomId &&
+          data.fromUid is string &&
+          isValidId(data.fromUid) &&
+          data.fromUid == request.auth.uid &&
+          data.toUid is string &&
+          isValidId(data.toUid) &&
+          data.toUid != request.auth.uid &&
+          data.toUid in get(roomPath(roomId)).data.memberIds &&
+          data.kind is string &&
+          data.kind in ['offer', 'answer', 'ice', 'hangup'] &&
+          data.payload is string &&
+          data.payload.size() >= 1 &&
+          data.payload.size() <= 16000 &&
+          data.createdAt is timestamp;
+      }
+
+      // Subcollection: WebRTC voice signals (SDP / ICE)
+      match /signals/{signalId} {
+        allow get: if isRoomMember(roomId) &&
+          isValidId(signalId) &&
+          (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+        allow list: if isRoomMember(roomId) && resource.data.toUid == request.auth.uid;
+
+        allow create: if isRoomMember(roomId) &&
+          isValidId(signalId) &&
+          incoming().keys().hasAll(['roomId', 'fromUid', 'toUid', 'kind', 'payload', 'createdAt']) &&
+          incoming().keys().hasOnly(['roomId', 'fromUid', 'toUid', 'kind', 'payload', 'createdAt']) &&
+          isValidVoiceSignal(incoming(), roomId) &&
+          incoming().createdAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if isRoomMember(roomId) &&
+          isValidId(signalId) &&
+          (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+      }
+    }
+
+    // Account & Party helpers
+    function isValidAccountId(id) {
+      return id is string && id.size() == 6 && id.matches('^ZQ[A-Z0-9]{4}$');
+    }
+
+    function isValidPartyId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 8 && id.matches('^[A-Z0-9]{4,8}$');
+    }
+
+    function isValidGender(g) {
+      return g is string && g in ['male', 'female'];
+    }
+
+    function partyPath(partyId) {
+      return /databases/$(database)/documents/parties/$(partyId);
+    }
+
+    function isPartyMember(partyId) {
+      return isVerified() &&
+        isValidPartyId(partyId) &&
+        exists(partyPath(partyId)) &&
+        request.auth.uid in get(partyPath(partyId)).data.memberIds;
+    }
+
+    // Validation Blueprint: UserProfile (no email PII stored)
+    function isValidUserProfile(data) {
+      return data.uid is string &&
+        isValidId(data.uid) &&
+        isValidAccountId(data.accountId) &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 24 &&
+        isValidGender(data.gender) &&
+        data.partyId is string &&
+        (data.partyId == '' || isValidPartyId(data.partyId)) &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Party
+    function isValidParty(data) {
+      return isValidPartyId(data.id) &&
+        data.leaderId is string &&
+        isValidId(data.leaderId) &&
+        data.memberIds is list &&
+        data.memberIds.size() >= 1 &&
+        data.memberIds.size() <= 4 &&
+        data.memberIds[0] is string &&
+        data.activeMode is string &&
+        data.activeMode in ['ronda', 'shoot', 'parkour'] &&
+        data.activeRoomCode is string &&
+        (data.activeRoomCode == '' || isValidRoomCode(data.activeRoomCode)) &&
+        data.activeLevelId is string &&
+        data.activeLevelId.size() <= 40 &&
+        data.activeShootFormat is string &&
+        data.activeShootFormat in ['1v1', '2v2', '4v4', 'ffa'] &&
+        data.activeRondaMode is string &&
+        data.activeRondaMode in ['1v1', '2v2', '4v4', 'classic', 'quick'] &&
+        data.launchNonce is number &&
+        data.launchNonce >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: PartyMember
+    function isValidPartyMember(data) {
+      return data.uid is string &&
+        data.uid == request.auth.uid &&
+        isValidAccountId(data.accountId) &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 24 &&
+        isValidGender(data.gender) &&
+        data.joinedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: PartyInvite
+    function isValidPartyInvite(data) {
+      return isValidPartyId(data.partyId) &&
+        data.fromUid is string &&
+        isValidId(data.fromUid) &&
+        data.fromName is string &&
+        data.fromName.size() >= 1 &&
+        data.fromName.size() <= 24 &&
+        isValidAccountId(data.fromAccountId) &&
+        data.toUid is string &&
+        isValidId(data.toUid) &&
+        data.toUid != data.fromUid &&
+        isValidAccountId(data.toAccountId) &&
+        data.status is string &&
+        data.status in ['pending', 'accepted', 'declined'] &&
+        data.createdAt is timestamp;
+    }
+
+    // Public non-PII User Profiles (for Account ID lookup & gender persistence)
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId);
+      allow list: if isVerified();
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        userId == request.auth.uid &&
+        incoming().keys().hasAll(['uid', 'accountId', 'displayName', 'gender', 'partyId', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'accountId', 'displayName', 'gender', 'partyId', 'updatedAt']) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        userId == request.auth.uid &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().accountId == existing().accountId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'gender', 'partyId', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // Lobby Parties / Squads
+    match /parties/{partyId} {
+      allow get: if isVerified() && isValidPartyId(partyId);
+      allow list: if isVerified() && request.auth.uid in resource.data.memberIds;
+
+      allow create: if isVerified() &&
+        isValidPartyId(partyId) &&
+        incoming().keys().hasAll([
+          'id', 'leaderId', 'memberIds', 'activeMode', 'activeRoomCode',
+          'activeLevelId', 'activeShootFormat', 'activeRondaMode',
+          'launchNonce', 'createdAt', 'updatedAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'id', 'leaderId', 'memberIds', 'activeMode', 'activeRoomCode',
+          'activeLevelId', 'activeShootFormat', 'activeRondaMode',
+          'launchNonce', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidParty(incoming()) &&
+        incoming().id == partyId &&
+        incoming().leaderId == request.auth.uid &&
+        incoming().memberIds == [request.auth.uid] &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidPartyId(partyId) &&
+        isValidParty(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Join party (caller adds only themselves, max 4)
+          (
+            !(request.auth.uid in existing().memberIds) &&
+            existing().memberIds.size() < 4 &&
+            incoming().memberIds.size() == existing().memberIds.size() + 1 &&
+            incoming().memberIds.hasAll(existing().memberIds) &&
+            request.auth.uid in incoming().memberIds &&
+            incoming().leaderId == existing().leaderId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'updatedAt'])
+          ) ||
+          // Action: Leave party (member removes only themselves)
+          (
+            request.auth.uid in existing().memberIds &&
+            incoming().memberIds.size() == existing().memberIds.size() - 1 &&
+            existing().memberIds.hasAll(incoming().memberIds) &&
+            !(request.auth.uid in incoming().memberIds) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'leaderId', 'updatedAt'])
+          ) ||
+          // Action: Leader updates squad mode / launches everyone into shared room
+          (
+            existing().leaderId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'activeMode', 'activeRoomCode', 'activeLevelId',
+              'activeShootFormat', 'activeRondaMode', 'launchNonce',
+              'memberIds', 'leaderId', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerified() && isValidPartyId(partyId) && existing().leaderId == request.auth.uid;
+
+      match /members/{userId} {
+        allow get: if isPartyMember(partyId) && isValidId(userId);
+        allow list: if isPartyMember(partyId);
+
+        allow create: if isVerified() &&
+          isValidPartyId(partyId) &&
+          isValidId(userId) &&
+          userId == request.auth.uid &&
+          incoming().keys().hasAll(['uid', 'accountId', 'displayName', 'gender', 'joinedAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['uid', 'accountId', 'displayName', 'gender', 'joinedAt', 'updatedAt']) &&
+          isValidPartyMember(incoming()) &&
+          incoming().joinedAt == request.time &&
+          incoming().updatedAt == request.time &&
+          existsAfter(partyPath(partyId)) &&
+          request.auth.uid in getAfter(partyPath(partyId)).data.memberIds;
+
+        allow update: if isPartyMember(partyId) &&
+          isValidId(userId) &&
+          userId == request.auth.uid &&
+          isValidPartyMember(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().accountId == existing().accountId &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'gender', 'updatedAt']);
+
+        allow delete: if isVerified() &&
+          isValidPartyId(partyId) &&
+          isValidId(userId) &&
+          (userId == request.auth.uid || (exists(partyPath(partyId)) && get(partyPath(partyId)).data.leaderId == request.auth.uid));
+      }
+    }
+
+    // Direct Party Invites via Account ID
+    match /partyInvites/{inviteId} {
+      allow get: if isVerified() &&
+        isValidId(inviteId) &&
+        (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+      allow list: if isVerified() &&
+        (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+
+      allow create: if isVerified() &&
+        isValidId(inviteId) &&
+        incoming().keys().hasAll([
+          'partyId', 'fromUid', 'fromName', 'fromAccountId',
+          'toUid', 'toAccountId', 'status', 'createdAt'
+        ]) &&
+        incoming().keys().hasOnly([
+          'partyId', 'fromUid', 'fromName', 'fromAccountId',
+          'toUid', 'toAccountId', 'status', 'createdAt'
+        ]) &&
+        isValidPartyInvite(incoming()) &&
+        incoming().fromUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        isPartyMember(incoming().partyId);
+
+      allow update: if isVerified() &&
+        isValidId(inviteId) &&
+        resource.data.toUid == request.auth.uid &&
+        isValidPartyInvite(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']) &&
+        incoming().status in ['accepted', 'declined'];
+
+      allow delete: if isVerified() &&
+        isValidId(inviteId) &&
+        (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
+    }
+  }
+}
