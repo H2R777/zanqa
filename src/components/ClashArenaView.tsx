@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Crosshair,
   Eye,
+  Keyboard,
   Maximize2,
   Mic,
   MicOff,
@@ -98,6 +99,16 @@ import {
   saveClashHudLayout,
 } from '../game/clashHudLayout';
 import { ClashHudEditorPanel } from './ClashHudEditorPanel';
+import { ClashKeybindsPanel } from './ClashKeybindsPanel';
+import {
+  DEFAULT_CLASH_KEYBINDS,
+  actionForEventCode,
+  bindClashAction,
+  formatKeyCode,
+  loadClashKeybinds,
+  saveClashKeybinds,
+  type ClashKeybinds,
+} from '../game/clashKeybinds';
 import { LandscapeGuard, mapScreenDeltaToLandscape } from './LandscapeGuard';
 
 interface ClashArenaViewProps {
@@ -212,6 +223,10 @@ export function ClashArenaView({
   const [editingHud, setEditingHud] = useState(false);
   const [selectedHudCtrl, setSelectedHudCtrl] = useState<ClashHudControlId>('fire');
   const [hudLayout, setHudLayout] = useState<ClashHudLayoutState>(() => loadClashHudLayout());
+  const [keybinds, setKeybinds] = useState<ClashKeybinds>(() => loadClashKeybinds());
+  const keybindsRef = useRef(keybinds);
+  keybindsRef.current = keybinds;
+  const [showKeybinds, setShowKeybinds] = useState(false);
   const [muted, setMuted] = useState(false);
   const [killFeed, setKillFeed] = useState<KillFeedEntry[]>([]);
   const [damagePopup, setDamagePopup] = useState<FloatingDamage | null>(null);
@@ -585,25 +600,29 @@ export function ClashArenaView({
       else if (e.code === 'KeyS' || e.code === 'ArrowDown') heldRef.current.down = true;
       else if (e.code === 'KeyA' || e.code === 'ArrowLeft') heldRef.current.left = true;
       else if (e.code === 'KeyD' || e.code === 'ArrowRight') heldRef.current.right = true;
-      else if (e.code === 'Space') {
-        e.preventDefault();
-        if (!heldRef.current.jump) edgesRef.current.jumpPressed = true;
-        heldRef.current.jump = true;
-      } else if (e.code === 'KeyC' || e.code === 'ControlLeft') heldRef.current.crouch = true;
-      else if (e.code === 'KeyQ') heldRef.current.ads = !heldRef.current.ads;
-      else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') edgesRef.current.dashPressed = true;
-      else if (e.code === 'KeyF') edgesRef.current.pushPressed = true;
-      else if (e.code === 'KeyG') edgesRef.current.icePressed = true;
-      else if (e.code === 'Digit1') switchWeapon('ak47');
-      else if (e.code === 'Digit2') switchWeapon('ump45');
-      else if (e.code === 'Digit3') switchWeapon('mp40');
-      else if (e.code === 'KeyP' || e.code === 'Escape') setPaused((prev) => !prev);
-      else if (e.code === 'KeyL') toggleLock(viewportRef.current);
-      else if (e.code === 'KeyM') {
-        setMuted((prev) => {
-          zanqaAudio.muted = !prev;
-          return !prev;
-        });
+      else if (e.code === 'Escape') setPaused((prev) => !prev);
+      else {
+        const action = actionForEventCode(keybindsRef.current, e.code);
+        if (action === 'jump') {
+          e.preventDefault();
+          if (!heldRef.current.jump) edgesRef.current.jumpPressed = true;
+          heldRef.current.jump = true;
+        } else if (action === 'crouch') heldRef.current.crouch = true;
+        else if (action === 'ads') heldRef.current.ads = !heldRef.current.ads;
+        else if (action === 'dash') edgesRef.current.dashPressed = true;
+        else if (action === 'push') edgesRef.current.pushPressed = true;
+        else if (action === 'ice') edgesRef.current.icePressed = true;
+        else if (action === 'weapon1') switchWeapon('ak47');
+        else if (action === 'weapon2') switchWeapon('ump45');
+        else if (action === 'weapon3') switchWeapon('mp40');
+        else if (action === 'pause') setPaused((prev) => !prev);
+        else if (action === 'mouseLock') toggleLock(viewportRef.current);
+        else if (action === 'mute') {
+          setMuted((prev) => {
+            zanqaAudio.muted = !prev;
+            return !prev;
+          });
+        }
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -611,10 +630,13 @@ export function ClashArenaView({
       else if (e.code === 'KeyS' || e.code === 'ArrowDown') heldRef.current.down = false;
       else if (e.code === 'KeyA' || e.code === 'ArrowLeft') heldRef.current.left = false;
       else if (e.code === 'KeyD' || e.code === 'ArrowRight') heldRef.current.right = false;
-      else if (e.code === 'Space') {
-        heldRef.current.jump = false;
-        edgesRef.current.jumpReleased = true;
-      } else if (e.code === 'KeyC' || e.code === 'ControlLeft') heldRef.current.crouch = false;
+      else {
+        const action = actionForEventCode(keybindsRef.current, e.code);
+        if (action === 'jump') {
+          heldRef.current.jump = false;
+          edgesRef.current.jumpReleased = true;
+        } else if (action === 'crouch') heldRef.current.crouch = false;
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -1696,7 +1718,7 @@ export function ClashArenaView({
         <div className="pointer-events-none fixed bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-white/15 bg-black/55 px-3.5 py-1.5 text-[10px] font-bold tracking-wider text-white/85 backdrop-blur-sm whitespace-nowrap">
           {pointerLocked
             ? 'MOUSE AIM LOCKED · ESC TO RELEASE'
-            : 'PC · CLICK VIEW OR PRESS L: MOUSE AIM · WASD MOVE · CLICK FIRE · RIGHT-CLICK AIM · SPACE JUMP · SHIFT DASH · G ICE WALL'}
+            : `PC · CLICK VIEW OR PRESS ${formatKeyCode(keybinds.mouseLock)}: MOUSE AIM · WASD MOVE · CLICK FIRE · RIGHT-CLICK AIM · ${formatKeyCode(keybinds.jump)} JUMP · ${formatKeyCode(keybinds.dash)} DASH · ${formatKeyCode(keybinds.ice)} ICE WALL · ${formatKeyCode(keybinds.pause)} MENU`}
         </div>
       )}
 
@@ -2160,7 +2182,7 @@ export function ClashArenaView({
         <button
           type="button"
           data-testid="clash-push"
-          aria-label="Push opponent (F)"
+          aria-label={`Push opponent (${formatKeyCode(keybinds.push)})`}
           style={getControlStyle('push')}
           onPointerDown={(e) => {
             if (editingHud) {
@@ -2186,7 +2208,7 @@ export function ClashArenaView({
           )}
           <span>PUSH</span>
           <span className="text-[7px] font-mono-tabular opacity-80 mt-0.5">
-            {pushReady ? '[F]' : `${hud.pushCooldown.toFixed(0)}s`}
+            {pushReady ? `[${formatKeyCode(keybinds.push)}]` : `${hud.pushCooldown.toFixed(0)}s`}
           </span>
         </button>
 
@@ -2194,7 +2216,7 @@ export function ClashArenaView({
         <button
           type="button"
           data-testid="clash-ice"
-          aria-label="Place ice wall (G)"
+          aria-label={`Place ice wall (${formatKeyCode(keybinds.ice)})`}
           style={getControlStyle('ice')}
           onPointerDown={(e) => {
             if (editingHud) {
@@ -2255,6 +2277,28 @@ export function ClashArenaView({
         </button>
 
         {/* Custom HUD Editor Panel */}
+        {showKeybinds && (
+          <ClashKeybindsPanel
+            binds={keybinds}
+            onBind={(action, code) => {
+              setKeybinds((prev) => {
+                const next = bindClashAction(prev, action, code);
+                saveClashKeybinds(next);
+                return next;
+              });
+            }}
+            onResetAll={() => {
+              setKeybinds({ ...DEFAULT_CLASH_KEYBINDS });
+              saveClashKeybinds(DEFAULT_CLASH_KEYBINDS);
+            }}
+            onClose={() => {
+              setShowKeybinds(false);
+              heldRef.current.jump = false;
+              heldRef.current.crouch = false;
+            }}
+          />
+        )}
+
         {editingHud && (
           <ClashHudEditorPanel
             layout={hudLayout}
@@ -2500,6 +2544,17 @@ export function ClashArenaView({
                   <SlidersHorizontal className="w-4 h-4" />
                   Customize Controls
                 </button>
+                {finePointer && (
+                  <button
+                    type="button"
+                    data-testid="clash-open-keybinds"
+                    onClick={() => setShowKeybinds(true)}
+                    className="w-full py-2.5 rounded-lg bg-[#120d21] border border-[var(--color-neon-cyan)]/45 text-[var(--color-neon-cyan)] text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[var(--color-neon-cyan)]/10"
+                  >
+                    <Keyboard className="w-4 h-4" />
+                    Keyboard Settings
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleRematch}
