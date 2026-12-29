@@ -50,7 +50,7 @@ export const CLASH_HUD_CONTROL_IDS: ClashHudControlId[] = [
 export const CLASH_HUD_LABELS: Record<ClashHudControlId, string> = {
   joystick: 'Move',
   fire: 'Fire',
-  dash: 'Run',
+  dash: 'Dash',
   jump: 'Jump',
   crouch: 'Crouch',
   ads: 'ADS',

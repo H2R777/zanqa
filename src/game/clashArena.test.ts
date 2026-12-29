@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CLASH_MOVE_SPEED,
   CLASH_RESPAWN_DELAY_SEC,
   assignBalancedTeam,
   checkShootMatchWinner,
@@ -350,5 +351,35 @@ describe('Clash Shoot Arena', () => {
     // Positive pitch = looking down; chest (below eye) > head (above chest)
     assert.ok(chest.pitch > 0.02, `chest pitch=${chest.pitch}`);
     assert.ok(head.pitch < chest.pitch, `head pitch=${head.pitch} should aim higher than chest=${chest.pitch}`);
+  });
+
+  it('analog run stick: partial tilt walks, full tilt sprints, keyboard unchanged', () => {
+    const emptyMap = { halfW: 30, halfD: 30, wallHeight: 5, covers: [], spawns: [] };
+    const baseInput = {
+      moveForward: 1,
+      moveRight: 0,
+      camYaw: Math.PI / 2,
+      camPitch: 0,
+      jumpHeld: false,
+      jumpJustPressed: false,
+      jumpJustReleased: false,
+      dashJustPressed: false,
+      crouchHeld: false,
+      adsHeld: false,
+      fireHeld: false,
+    };
+    const runSpeed = (extra: Partial<typeof baseInput> & { fromAnalog?: boolean; analogMag?: number }) => {
+      const p = createClashPlayer({ id: 's', team: 'A', x: 0, y: 0, z: 0, yaw: Math.PI / 2 }, 'A', 'ak47');
+      for (let i = 0; i < 40; i++) stepClashPlayer(p, { ...baseInput, ...extra }, emptyMap, 0.04);
+      return Math.hypot(p.vx, p.vz);
+    };
+
+    const keyboard = runSpeed({});
+    const analogWalk = runSpeed({ fromAnalog: true, analogMag: 0.4, moveForward: 0.4 });
+    const analogSprint = runSpeed({ fromAnalog: true, analogMag: 1 });
+
+    assert.ok(keyboard > CLASH_MOVE_SPEED * 0.8 && keyboard < CLASH_MOVE_SPEED * 1.05, `keyboard=${keyboard}`);
+    assert.ok(analogWalk > 1.8 && analogWalk < keyboard * 0.6, `analog walk=${analogWalk}`);
+    assert.ok(analogSprint > keyboard * 1.08, `analog sprint=${analogSprint} vs keyboard=${keyboard}`);
   });
 });

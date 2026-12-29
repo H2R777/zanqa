@@ -212,7 +212,7 @@ interface ArenaHudSnapshot {
   roundWinnerName: string | null;
 }
 
-const JOYSTICK_MAX_PX = 42;
+const JOYSTICK_MAX_PX = 58;
 const SPARK_COUNT = 36;
 
 export function ClashArenaView({
@@ -944,7 +944,9 @@ export function ClashArenaView({
         // Compute movement input from keyboard + mobile virtual joystick
         let moveF = (heldRef.current.up ? 1 : 0) - (heldRef.current.down ? 1 : 0);
         let moveR = (heldRef.current.right ? 1 : 0) - (heldRef.current.left ? 1 : 0);
-        if (Math.hypot(joyVecRef.current.x, joyVecRef.current.y) > 0.08) {
+        const joyMag = Math.hypot(joyVecRef.current.x, joyVecRef.current.y);
+        const usingJoy = joyMag > 0.14;
+        if (usingJoy) {
           moveF = -joyVecRef.current.y;
           moveR = joyVecRef.current.x;
         }
@@ -961,6 +963,8 @@ export function ClashArenaView({
           crouchHeld: heldRef.current.crouch,
           adsHeld: heldRef.current.ads,
           fireHeld: heldRef.current.fire,
+          fromAnalog: usingJoy,
+          analogMag: usingJoy ? Math.min(1, joyMag) : undefined,
         };
         edgesRef.current.jumpPressed = false;
         edgesRef.current.jumpReleased = false;
@@ -2120,7 +2124,7 @@ export function ClashArenaView({
           onPointerMove={handleJoyMove}
           onPointerUp={handleJoyEnd}
           onPointerCancel={handleJoyEnd}
-          className={`pointer-events-auto absolute w-24 h-24 sm:w-28 sm:h-28 rounded-full hud-surface border border-white/22 flex items-center justify-center touch-none ${getEditRingClass('joystick')}`}
+          className={`pointer-events-auto absolute w-28 h-28 sm:w-32 sm:h-32 rounded-full hud-surface border border-white/22 flex items-center justify-center touch-none ${getEditRingClass('joystick')}`}
         >
           {editingHud && (
             <span className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-[#0f0a1c]/90 border border-white/20 text-[8px] font-mono-tabular uppercase tracking-wider text-[var(--color-neon-cyan)]">
@@ -2129,9 +2133,11 @@ export function ClashArenaView({
           )}
           <span
             aria-hidden="true"
-            className={`w-10 h-10 sm:w-12 sm:h-12 rounded-full border-2 transition-colors ${
+            className={`w-12 h-12 sm:w-14 sm:h-14 rounded-full border-2 transition-colors ${
               joyKnob.active
-                ? 'bg-[var(--color-sunset-gold)]/90 border-white'
+                ? Math.hypot(joyKnob.x, joyKnob.y) / JOYSTICK_MAX_PX > 0.92
+                  ? 'bg-gradient-to-br from-[#f97316] to-[#dc2626] border-white shadow-[0_0_18px_rgba(249,115,22,0.85)]'
+                  : 'bg-[var(--color-sunset-gold)]/90 border-white'
                 : 'bg-white/22 border-white/45'
             }`}
             style={{
@@ -2145,7 +2151,7 @@ export function ClashArenaView({
         <button
           type="button"
           data-testid="clash-dash"
-          aria-label="Run dash (Shift)"
+          aria-label="Dash (Shift)"
           style={getControlStyle('dash')}
           onPointerDown={(e) => {
             if (editingHud) {

@@ -181,6 +181,10 @@ export interface ClashInput {
   crouchHeld: boolean;
   adsHeld: boolean;
   fireHeld: boolean;
+  /** True when movement comes from the analog run stick (tilt controls speed). */
+  fromAnalog?: boolean;
+  /** Joystick tilt magnitude 0..1 (only meaningful when fromAnalog). */
+  analogMag?: number;
 }
 
 export interface ClashTargetPlayer {
@@ -721,6 +725,11 @@ export function stepClashPlayer(
     out.dashed = true;
   }
 
+  // Analog run stick (Free Fire): partial tilt = walk, full tilt = sprint.
+  // Keyboard input keeps today's exact speed (no bonus without the stick).
+  const analogTilt = input.fromAnalog ? Math.min(1, Math.max(0, input.analogMag ?? move.mag)) : 0;
+  const sprintBonus = analogTilt > 0.92 ? 1.15 : 1;
+
   const baseSpeed = player.crouching ? CLASH_CROUCH_SPEED : CLASH_MOVE_SPEED;
   const maxSpd = baseSpeed * weapon.moveSpeedMult * (player.ads ? CLASH_ADS_SPEED_MULT : 1);
 
@@ -732,8 +741,8 @@ export function stepClashPlayer(
     player.vz *= drag;
   } else {
     const accel = player.onGround ? GROUND_ACCEL_3D : AIR_ACCEL_3D;
-    const targetVx = move.x * maxSpd;
-    const targetVz = move.z * maxSpd;
+    const targetVx = move.x * maxSpd * sprintBonus;
+    const targetVz = move.z * maxSpd * sprintBonus;
     const dvx = targetVx - player.vx;
     const dvz = targetVz - player.vz;
     const dvLen = Math.hypot(dvx, dvz);
