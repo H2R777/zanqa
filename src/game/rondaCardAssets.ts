@@ -8,7 +8,7 @@ import {
 
 /**
  * Combined Moroccan/Spanish deck sprite sheet used solely as a fallback
- * when an individual custom card PNG is missing (e.g. bastos_12) or fails to load.
+ * when an individual custom card PNG fails to load (safety net).
  */
 export const RONDA_SPRITE_SHEET_URL = '/assets/aistudio/IMG_1322_b7789a16.jpeg';
 
@@ -19,7 +19,7 @@ export type RondaCardAssetKey = `${RondaSuit}-${RondaRank}`;
  * high-resolution individual card PNG served from /public/assets/aistudio/.
  */
 export const CARD_ASSET_MANIFEST: Partial<Record<RondaCardAssetKey, string>> = {
-  // Bastos (Clubs / Zrawat) — 9/10 uploaded (bastos-12 falls back to calibrated sprite sheet)
+  // Bastos (Clubs / Zrawat) — 10/10 uploaded
   'bastos-1': '/assets/aistudio/bastos_01_78582de9.png',
   'bastos-2': '/assets/aistudio/bastos_02_8c42ff6d.png',
   'bastos-3': '/assets/aistudio/bastos_03_bb9d5b95.png',
@@ -29,6 +29,7 @@ export const CARD_ASSET_MANIFEST: Partial<Record<RondaCardAssetKey, string>> = {
   'bastos-7': '/assets/aistudio/bastos_07_8b6979a7.png',
   'bastos-10': '/assets/aistudio/bastos_10_sota_1a5943ce.png',
   'bastos-11': '/assets/aistudio/bastos_11_caballo_d02f9fa8.png',
+  'bastos-12': '/assets/aistudio/bastos_12_rey_db51548e.png',
 
   // Espadas (Swords / Syouf) — 10/10 uploaded
   'espadas-1': '/assets/aistudio/espadas_01_a30bce26.png',

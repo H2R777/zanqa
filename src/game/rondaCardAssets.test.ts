@@ -37,9 +37,9 @@ test('all manifest PNG files and fallback sprite sheet exist in public/', () => 
   }
 });
 
-test('only bastos-12 falls back to sprite sheet while the other 39 cards use custom PNGs', () => {
+test('all 40 cards use custom PNGs (no sprite-sheet fallback needed)', () => {
   const missing = getMissingCardKeys();
-  assert.deepEqual(missing, ['bastos-12']);
-  assert.equal(Object.keys(CARD_ASSET_MANIFEST).length, 39);
+  assert.deepEqual(missing, []);
+  assert.equal(Object.keys(CARD_ASSET_MANIFEST).length, 40);
   assert.equal(getRondaCardAssetKey('oros', 12), 'oros-12');
 });
