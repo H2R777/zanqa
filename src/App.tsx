@@ -729,8 +729,7 @@ export default function App() {
           />
         )
       ) : (
-        <>
-          <LandscapeGuard>
+        <LandscapeGuard>
           <ZanqaHubLobby
             account={partyAccount.account}
             party={partyAccount.party}
@@ -770,8 +769,6 @@ export default function App() {
             }}
             onStartPrimary={handlePrimaryStart}
           />
-
-          </LandscapeGuard>
 
           {/* Game Mode Selector Modal */}
           <GameModeSelectorModal
@@ -861,11 +858,11 @@ export default function App() {
               aria-label="Match format picker"
               data-testid="format-room-picker-modal"
               onClick={() => setShootPickerOpen(false)}
-              className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-2.5"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-2 @container"
             >
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="w-[min(96vw,560px)] max-h-[90dvh] overflow-y-auto rounded-2xl bg-[#10182b] border border-[#fb923c]/40 p-3.5 space-y-3 shadow-2xl"
+                className="w-[min(94%,560px)] max-h-[92%] overflow-y-auto rounded-2xl bg-[#10182b] border border-[#fb923c]/40 p-3.5 shadow-2xl space-y-3"
               >
                 <div className="flex items-center justify-between">
                   <div className="inline-flex items-center gap-2">
@@ -982,7 +979,7 @@ export default function App() {
             onUpdateGraphics={handleUpdateGraphics}
             onClose={() => setHubModal(null)}
           />
-        </>
+        </LandscapeGuard>
       )}
 
       <RoomModal

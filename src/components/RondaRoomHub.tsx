@@ -359,9 +359,9 @@ export function RondaRoomHub({
       aria-modal="true"
       aria-label="RONDA Multiplayer Room"
       data-testid="ronda-room-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#060913]/82 backdrop-blur-sm p-2.5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#060913]/82 backdrop-blur-sm p-2 @container"
     >
-      <div className="w-[min(96vw,680px)] max-h-[84dvh] flex flex-col rounded-2xl bg-[#10182b] border border-[#f97316]/40 shadow-[0_24px_80px_rgba(0,0,0,0.75)] overflow-hidden text-[var(--color-sand-cream)]">
+      <div className="w-[min(94%,700px)] max-h-[92%] flex flex-col rounded-2xl bg-[#10182b] border border-[#f97316]/40 shadow-[0_24px_80px_rgba(0,0,0,0.75)] overflow-hidden text-[var(--color-sand-cream)]">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 px-5 py-3.5 bg-[#0a1020] border-b border-white/10">
           <div className="flex items-center gap-3 min-w-0">

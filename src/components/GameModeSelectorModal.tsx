@@ -82,11 +82,11 @@ export function GameModeSelectorModal({
       aria-label="Select game mode"
       data-testid="game-mode-selector-modal"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-2.5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-2 @container"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-[min(96vw,640px)] max-h-[84dvh] overflow-y-auto rounded-2xl bg-[#0e1526]/96 border border-white/15 shadow-[0_24px_70px_rgba(0,0,0,0.75)] p-3.5 space-y-3"
+        className="w-[min(94%,660px)] max-h-[92%] overflow-y-auto rounded-2xl bg-[#0e1526]/96 border border-white/15 shadow-[0_24px_70px_rgba(0,0,0,0.75)] p-3.5 space-y-3"
       >
         <div className="flex items-center justify-between gap-3">
           <div>
@@ -107,7 +107,7 @@ export function GameModeSelectorModal({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 @lg:grid-cols-3 gap-2.5">
           {HUB_MODE_OPTIONS.map((opt) => {
             const Icon = opt.icon;
             const active = selectedMode === opt.id;

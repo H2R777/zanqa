@@ -70,9 +70,9 @@ export function PartyPanelModal({
       role="dialog"
       aria-modal="true"
       aria-label="Squad party"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2.5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 @container"
     >
-      <div className="w-[min(96vw,470px)] max-h-[84dvh] overflow-y-auto rounded-2xl bg-[#10182b] border border-white/15 p-3.5 shadow-2xl space-y-3">
+      <div className="w-[min(94%,620px)] max-h-[92%] overflow-y-auto rounded-2xl bg-[#10182b] border border-white/15 p-3.5 shadow-2xl space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[#38bdf8]/15 border border-[#38bdf8]/35 flex items-center justify-center text-[#38bdf8]">
@@ -133,12 +133,12 @@ export function PartyPanelModal({
         ) : (
           <>
             {/* Real Squad Slots (zero bots / zero dummies) */}
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 @lg:grid-cols-4 gap-2">
               {slots.map((member, idx) =>
                 member ? (
                   <div
                     key={member.uid}
-                    className="rounded-xl bg-white/5 border border-white/15 px-3 py-2.5 flex items-center justify-between gap-2"
+                    className="rounded-xl bg-white/5 border border-white/15 px-2.5 py-2 flex items-center justify-between gap-2"
                   >
                     <CharacterAvatar character={defaultCharacterForGender(member.gender)} size={32} />
                     <div className="min-w-0 flex-1">
@@ -168,7 +168,7 @@ export function PartyPanelModal({
                 ) : (
                   <div
                     key={`empty-${idx}`}
-                    className="rounded-xl bg-black/25 border border-dashed border-white/12 px-3 py-2.5 flex items-center gap-2 text-white/35"
+                    className="rounded-xl bg-black/25 border border-dashed border-white/12 px-2.5 py-2 flex items-center gap-2 text-white/35"
                   >
                     <Plus className="w-4 h-4 shrink-0" />
                     <span className="text-xs font-semibold">Open Slot</span>

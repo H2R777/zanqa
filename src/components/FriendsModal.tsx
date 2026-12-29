@@ -129,9 +129,9 @@ export function FriendsModal({
       role="dialog"
       aria-modal="true"
       aria-label="Friends"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 sm:p-3"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 @container"
     >
-      <div className="w-[min(96vw,740px)] max-h-[84dvh] overflow-y-auto rounded-2xl bg-[#10182b] border border-white/15 p-3.5 sm:p-4 shadow-2xl space-y-3">
+      <div className="w-[min(94%,720px)] max-h-[92%] overflow-y-auto rounded-2xl bg-[#10182b] border border-white/15 p-3.5 sm:p-4 shadow-2xl space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-rose-500/15 border border-rose-400/35 flex items-center justify-center text-rose-300">
@@ -197,7 +197,7 @@ export function FriendsModal({
             </button>
           </div>
         ) : (
-          <div className="grid gap-3 sm:grid-cols-[1fr_1.05fr] items-start">
+          <div className="grid gap-3 @lg:grid-cols-[1fr_1.05fr] items-start">
             {/* Left column: my ID, add-by-ID, requests */}
             <div className="space-y-3 min-w-0">
               <div className="rounded-xl bg-black/35 border border-white/10 px-3 py-2 flex items-center justify-between gap-2">
@@ -364,7 +364,7 @@ export function FriendsModal({
                   or add a friend by their ID on the left.
                 </p>
               ) : (
-                <div className="space-y-2 max-h-[48dvh] overflow-y-auto pr-0.5">
+                <div className="space-y-2 max-h-[200px] overflow-y-auto pr-0.5">
                   {accepted.map((f) =>
                     row(
                       f,

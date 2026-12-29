@@ -70,9 +70,9 @@ export function AccountModal({
       role="dialog"
       aria-modal="true"
       aria-label="Player account"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2.5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 @container"
     >
-      <div className="w-[min(96vw,410px)] max-h-[84dvh] overflow-y-auto rounded-2xl bg-[#10182b] border border-white/15 p-3.5 shadow-2xl space-y-3">
+      <div className="w-[min(94%,560px)] max-h-[92%] overflow-y-auto rounded-2xl bg-[#10182b] border border-white/15 p-3.5 shadow-2xl space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center text-[#fb923c]">
@@ -124,6 +124,7 @@ export function AccountModal({
           </button>
         </div>
 
+        <div className="grid gap-3 @lg:grid-cols-2 items-start">
         {/* Display Name */}
         <div className="space-y-1.5">
           <label className="text-[11px] font-bold uppercase tracking-[0.12em] text-white/60">
@@ -149,7 +150,7 @@ export function AccountModal({
               type="button"
               data-testid="gender-option-male"
               onClick={() => setGender('male')}
-              className={`py-3 rounded-xl border text-center transition-colors ${
+              className={`py-2 rounded-xl border text-center transition-colors ${
                 gender === 'male'
                   ? 'bg-[#38bdf8]/20 border-[#38bdf8] text-white'
                   : 'bg-black/30 border-white/10 text-white/65 hover:border-white/25'
@@ -162,7 +163,7 @@ export function AccountModal({
               type="button"
               data-testid="gender-option-female"
               onClick={() => setGender('female')}
-              className={`py-3 rounded-xl border text-center transition-colors ${
+              className={`py-2 rounded-xl border text-center transition-colors ${
                 gender === 'female'
                   ? 'bg-[#f43f5e]/20 border-[#fb7185] text-white'
                   : 'bg-black/30 border-white/10 text-white/65 hover:border-white/25'
@@ -173,6 +174,7 @@ export function AccountModal({
             </button>
           </div>
         </div>
+        </div>
 
         {(error || notice) && (
           <p className={`text-xs font-semibold ${error ? 'text-rose-400' : 'text-emerald-400'}`}>
@@ -180,7 +182,7 @@ export function AccountModal({
           </p>
         )}
 
-        <div className="flex flex-col sm:flex-row gap-2 pt-1">
+        <div className="flex flex-col @lg:flex-row gap-2 pt-1">
           <button
             type="button"
             data-testid="save-account-btn"
