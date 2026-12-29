@@ -131,7 +131,7 @@ export function FriendsModal({
       aria-label="Friends"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2 sm:p-3"
     >
-      <div className="w-[min(96vw,740px)] max-h-[86dvh] overflow-y-auto rounded-2xl bg-[#10182b] border border-white/15 p-3.5 sm:p-4 shadow-2xl space-y-3">
+      <div className="w-[min(96vw,740px)] max-h-[84dvh] overflow-y-auto rounded-2xl bg-[#10182b] border border-white/15 p-3.5 sm:p-4 shadow-2xl space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-rose-500/15 border border-rose-400/35 flex items-center justify-center text-rose-300">

@@ -82,15 +82,15 @@ export function GameModeSelectorModal({
       aria-label="Select game mode"
       data-testid="game-mode-selector-modal"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-2.5"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg max-h-[88dvh] overflow-y-auto rounded-2xl bg-[#0e1526]/96 border border-white/15 shadow-[0_24px_70px_rgba(0,0,0,0.75)] p-4 sm:p-5 space-y-4"
+        className="w-[min(96vw,640px)] max-h-[84dvh] overflow-y-auto rounded-2xl bg-[#0e1526]/96 border border-white/15 shadow-[0_24px_70px_rgba(0,0,0,0.75)] p-3.5 space-y-3"
       >
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h2 className="font-display text-2xl sm:text-3xl font-black tracking-wide text-white leading-none">
+            <h2 className="font-display text-xl font-black tracking-wide text-white leading-none">
               SELECT GAME MODE
             </h2>
             <p className="mt-1 text-xs text-[var(--color-sand-muted)]">
@@ -121,14 +121,14 @@ export function GameModeSelectorModal({
                   onSelectMode(opt.id);
                   onClose();
                 }}
-                className={`group relative text-left rounded-2xl p-4 border-2 transition-all duration-150 flex flex-col justify-between gap-3 bg-gradient-to-b ${opt.accentBg} ${
+                className={`group relative text-left rounded-2xl p-3 border-2 transition-all duration-150 flex flex-col justify-between gap-2 bg-gradient-to-b ${opt.accentBg} ${
                   active
                     ? `${opt.accentBorder} shadow-[0_0_24px_rgba(251,191,36,0.35)] scale-[1.01]`
                     : 'border-white/15 hover:border-white/45 hover:-translate-y-0.5'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="w-10 h-10 rounded-xl bg-black/30 border border-white/15 flex items-center justify-center">
+                  <div className="w-8 h-8 rounded-lg bg-black/30 border border-white/15 flex items-center justify-center">
                     <Icon className={`w-5 h-5 ${opt.accentText}`} />
                   </div>
                   {active ? (
@@ -143,7 +143,7 @@ export function GameModeSelectorModal({
                 </div>
 
                 <div className="space-y-1">
-                  <h3 className="font-display text-2xl font-black tracking-wide text-white leading-none">
+                  <h3 className="font-display text-xl font-black tracking-wide text-white leading-none">
                     {opt.title}
                   </h3>
                   <p className="text-[11px] leading-snug text-white/85">

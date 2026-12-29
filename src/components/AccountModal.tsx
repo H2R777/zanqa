@@ -70,9 +70,9 @@ export function AccountModal({
       role="dialog"
       aria-modal="true"
       aria-label="Player account"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2.5"
     >
-      <div className="w-full max-w-sm max-h-[88dvh] overflow-y-auto rounded-2xl bg-[#10182b] border border-white/15 p-4 sm:p-5 shadow-2xl space-y-4">
+      <div className="w-[min(96vw,410px)] max-h-[84dvh] overflow-y-auto rounded-2xl bg-[#10182b] border border-white/15 p-3.5 shadow-2xl space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center text-[#fb923c]">

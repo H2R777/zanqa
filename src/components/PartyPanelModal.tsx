@@ -70,9 +70,9 @@ export function PartyPanelModal({
       role="dialog"
       aria-modal="true"
       aria-label="Squad party"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2.5"
     >
-      <div className="w-full max-w-md rounded-2xl bg-[#10182b] border border-white/15 p-4 sm:p-5 shadow-2xl space-y-4 max-h-[88dvh] overflow-y-auto">
+      <div className="w-[min(96vw,470px)] max-h-[84dvh] overflow-y-auto rounded-2xl bg-[#10182b] border border-white/15 p-3.5 shadow-2xl space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[#38bdf8]/15 border border-[#38bdf8]/35 flex items-center justify-center text-[#38bdf8]">
@@ -140,7 +140,7 @@ export function PartyPanelModal({
                     key={member.uid}
                     className="rounded-xl bg-white/5 border border-white/15 px-3 py-2.5 flex items-center justify-between gap-2"
                   >
-                    <CharacterAvatar character={defaultCharacterForGender(member.gender)} size={36} />
+                    <CharacterAvatar character={defaultCharacterForGender(member.gender)} size={32} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         {party?.leaderId === member.uid && (

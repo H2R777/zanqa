@@ -729,7 +729,8 @@ export default function App() {
           />
         )
       ) : (
-        <LandscapeGuard>
+        <>
+          <LandscapeGuard>
           <ZanqaHubLobby
             account={partyAccount.account}
             party={partyAccount.party}
@@ -769,6 +770,8 @@ export default function App() {
             }}
             onStartPrimary={handlePrimaryStart}
           />
+
+          </LandscapeGuard>
 
           {/* Game Mode Selector Modal */}
           <GameModeSelectorModal
@@ -979,7 +982,7 @@ export default function App() {
             onUpdateGraphics={handleUpdateGraphics}
             onClose={() => setHubModal(null)}
           />
-        </LandscapeGuard>
+        </>
       )}
 
       <RoomModal
