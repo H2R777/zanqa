@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Check, Copy, Crown, LogIn, Plus, UserMinus, UserPlus, Users, X } from 'lucide-react';
+import { defaultCharacterForGender } from '../shared/account';
+import { CharacterAvatar } from './CharacterAvatar';
 import type {
   IncomingPartyInvite,
   PartyState,
@@ -138,7 +140,8 @@ export function PartyPanelModal({
                     key={member.uid}
                     className="rounded-xl bg-white/5 border border-white/15 px-3 py-2.5 flex items-center justify-between gap-2"
                   >
-                    <div className="min-w-0">
+                    <CharacterAvatar character={defaultCharacterForGender(member.gender)} size={36} />
+                    <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         {party?.leaderId === member.uid && (
                           <Crown className="w-3.5 h-3.5 text-amber-400 shrink-0" />

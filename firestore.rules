@@ -565,5 +565,43 @@ service cloud.firestore {
         isValidId(inviteId) &&
         (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid);
     }
+
+    // Persistent friendships: one doc per pair, id = "<minUid>_<maxUid>".
+    // Either player can read/delete their friendships; only the non-requester
+    // can accept a pending request.
+    match /friendships/{pairId} {
+      function isPairMember(data) {
+        return data.uidA == request.auth.uid || data.uidB == request.auth.uid;
+      }
+
+      allow get: if isVerified() && isValidId(pairId) && isPairMember(resource.data);
+      allow list: if isVerified() && isPairMember(resource.data);
+
+      allow create: if isVerified() &&
+        isValidId(pairId) &&
+        incoming().keys().hasAll(['uidA', 'uidB', 'requesterUid', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uidA', 'uidB', 'requesterUid', 'status', 'createdAt', 'updatedAt']) &&
+        incoming().uidA is string && incoming().uidB is string &&
+        incoming().uidA < incoming().uidB &&
+        pairId == incoming().uidA + '_' + incoming().uidB &&
+        incoming().requesterUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(pairId) &&
+        isPairMember(resource.data) &&
+        resource.data.status == 'pending' &&
+        resource.data.requesterUid != request.auth.uid &&
+        incoming().uidA == resource.data.uidA &&
+        incoming().uidB == resource.data.uidB &&
+        incoming().requesterUid == resource.data.requesterUid &&
+        incoming().status == 'accepted' &&
+        incoming().diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isVerified() && isValidId(pairId) && isPairMember(resource.data);
+    }
   }
 }

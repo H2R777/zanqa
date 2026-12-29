@@ -3,6 +3,7 @@ import {
   Check,
   Crown,
   Gamepad2,
+  HeartHandshake,
   Hash,
   Layers,
   Maximize2,
@@ -22,6 +23,7 @@ import type {
   PlayerAccount,
 } from '../hooks/usePartyAccount';
 import { TitleScene3D } from './TitleScene3D';
+import { CharacterAvatar } from './CharacterAvatar';
 import { type HubModalKind } from './HubSideModals';
 import { type HubGameMode } from './GameModeSelectorModal';
 
@@ -34,10 +36,13 @@ interface ZanqaHubLobbyProps {
   selectedGameMode: HubGameMode;
   graphics: GraphicsSettings;
   squadRoomCode: string | null;
+  squadCompanions: Array<{ key: string; character: CharacterId }>;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   onOpenAccount: () => void;
   onOpenParty: () => void;
+  onOpenFriends: () => void;
+  friendsPendingCount: number;
   onAcceptInvite: (invite: IncomingPartyInvite) => void;
   onDeclineInvite: (invite: IncomingPartyInvite) => void;
   onOpenModal: (modal: HubModalKind) => void;
@@ -85,10 +90,13 @@ export function ZanqaHubLobby({
   selectedGameMode,
   graphics,
   squadRoomCode,
+  squadCompanions,
   isFullscreen,
   onToggleFullscreen,
   onOpenAccount,
   onOpenParty,
+  onOpenFriends,
+  friendsPendingCount,
   onAcceptInvite,
   onDeclineInvite,
   onOpenModal,
@@ -125,6 +133,7 @@ export function ZanqaHubLobby({
         fpsCap={graphics.fpsCap}
         selectedCharacter={selectedCharacter}
         gender={account.gender}
+        companions={squadCompanions}
       />
 
       {/* Subtle vignette so HUD text stays crisp over golden-hour WebGL sky */}
@@ -297,9 +306,13 @@ export function ZanqaHubLobby({
                     {party?.leaderId === member.uid && (
                       <Crown className="w-2.5 h-2.5 text-amber-400 -mb-0.5" />
                     )}
-                    <span className="text-[10px] font-black leading-none">
-                      {member.displayName.slice(0, 2).toUpperCase()}
-                    </span>
+                    <CharacterAvatar
+                      character={
+                        squadCompanions.find((c) => c.key === member.uid)?.character ??
+                        'youssef'
+                      }
+                      size={26}
+                    />
                   </>
                 ) : (
                   <Plus className="w-4 h-4" />
@@ -336,6 +349,20 @@ export function ZanqaHubLobby({
             Squad{inParty ? ` (${party!.memberIds.length}/4)` : ''}
             {invites.length > 0 && (
               <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+            )}
+          </button>
+          <button
+            type="button"
+            data-testid="hub-friends-btn"
+            onClick={onOpenFriends}
+            className="relative px-2.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/15 text-xs font-bold text-white inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <HeartHandshake className="w-3.5 h-3.5 text-rose-300" />
+            Friends
+            {friendsPendingCount > 0 && (
+              <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-0.5 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center">
+                {friendsPendingCount}
+              </span>
             )}
           </button>
         </div>

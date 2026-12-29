@@ -30,6 +30,7 @@ import {
   getMaxPlayersForFormat,
 } from '../shared/types';
 import { normalizeRoomCode } from '../shared/roomCode';
+import { CharacterAvatar } from './CharacterAvatar';
 import { SquadConnectionState } from '../hooks/useSquadConnection';
 import { MicMonitorState } from '../hooks/useMicMonitor';
 import { VoiceChatState } from '../hooks/useVoiceChat';
@@ -401,12 +402,14 @@ export function RoomModal({
                       key={m.id}
                       className="rounded-lg bg-black/25 border border-white/10 px-3 py-2 flex items-center gap-2"
                     >
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: ch.hoodieColor }}
-                      />
-                      <span className="text-xs font-semibold text-[var(--color-sand-cream)] truncate flex-1">
-                        {m.name}
+                      <CharacterAvatar character={m.character} size={34} />
+                      <span className="min-w-0 flex-1 leading-tight">
+                        <span className="block text-xs font-semibold text-[var(--color-sand-cream)] truncate">
+                          {m.name}
+                        </span>
+                        <span className="block text-[9px] font-bold uppercase tracking-wide" style={{ color: ch.accentColor }}>
+                          {ch.name}
+                        </span>
                       </span>
                       {activeMode === 'shoot' && m.team && (
                         <span

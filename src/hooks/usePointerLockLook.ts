@@ -15,8 +15,11 @@ export function usePointerLockLook(applyDelta: (dx: number, dy: number) => void,
   const enabledRef = useRef(enabled);
   enabledRef.current = enabled;
 
+  const targetElRef = useRef<HTMLElement | null>(null);
+
   const requestLock = useCallback((el: HTMLElement | null) => {
     if (!el || !enabledRef.current) return;
+    targetElRef.current = el;
     if (document.pointerLockElement === el) return;
     try {
       const res = el.requestPointerLock() as unknown as Promise<void> | undefined;
@@ -47,5 +50,15 @@ export function usePointerLockLook(applyDelta: (dx: number, dy: number) => void,
     if (document.pointerLockElement) document.exitPointerLock();
   }, []);
 
-  return { locked, requestLock, exitLock };
+  // Keyboard toggle (e.g. L key): lock if free, release if locked.
+  const toggleLock = useCallback((el?: HTMLElement | null) => {
+    if (document.pointerLockElement) {
+      document.exitPointerLock();
+      return;
+    }
+    const target = el ?? targetElRef.current;
+    if (target) requestLock(target);
+  }, [requestLock]);
+
+  return { locked, requestLock, exitLock, toggleLock };
 }

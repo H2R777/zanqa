@@ -71,6 +71,7 @@ export interface SquadConnectionState {
   isRoomHost: boolean;
   isPublicRoom: boolean;
   roomLevelId: string | null;
+  roomMatchStartedAtMs: number;
   roomGameMode: GameMode;
   roomShootFormat: ShootFormat;
   roomTargetKills: number;
@@ -105,6 +106,7 @@ export interface SquadConnectionState {
     opts?: { gameMode?: GameMode; shootFormat?: ShootFormat }
   ) => Promise<string | null>;
   setRoomLevel: (levelId: string) => void;
+  launchRoomMatch: (payload: { levelId: string; gameMode: GameMode; shootFormat: ShootFormat }) => void;
   setRoomModeAndFormat: (gameMode: GameMode, shootFormat: ShootFormat) => void;
   leaveRoom: () => Promise<void>;
   sendChat: (text: string, kind?: 'chat' | 'ping') => void;
@@ -260,6 +262,7 @@ export function useSquadConnection(): SquadConnectionState {
   const [roomCode, setRoomCode] = useState<string | null>(null);
   const [isPublicRoom, setIsPublicRoom] = useState(false);
   const [roomLevelId, setRoomLevelId] = useState<string | null>(null);
+  const [roomMatchStartedAtMs, setRoomMatchStartedAtMs] = useState<number>(0);
   const [roomGameMode, setRoomGameMode] = useState<GameMode>('parkour');
   const [roomShootFormat, setRoomShootFormat] = useState<ShootFormat>('4v4');
   const [roomTargetKills, setRoomTargetKills] = useState<number>(16);
@@ -409,6 +412,9 @@ export function useSquadConnection(): SquadConnectionState {
         }
         if (typeof data.targetKills === 'number' && data.targetKills > 0) {
           setRoomTargetKills(data.targetKills);
+        }
+        if (typeof data.matchStartedAtMs === 'number') {
+          setRoomMatchStartedAtMs(data.matchStartedAtMs);
         }
         setCollectedEchoIds(Array.isArray(data.collectedEchoIds) ? data.collectedEchoIds : []);
       },
@@ -1724,6 +1730,27 @@ export function useSquadConnection(): SquadConnectionState {
     [roomCode]
   );
 
+  // Host-only simultaneous start: bump matchStartedAtMs (an allowed room-doc
+  // field) together with the chosen level/mode/format. Every member's client
+  // sees the change and enters the game at the same moment — the room
+  // creator is the one who brings everyone in, not each player entering solo.
+  const launchRoomMatch = useCallback(
+    (payload: { levelId: string; gameMode: GameMode; shootFormat: ShootFormat }) => {
+      if (!roomCode || !auth.currentUser) return;
+      const targetKills = getShootFormatMeta(payload.shootFormat).targetKills;
+      setRoomMatchStartedAtMs(Date.now());
+      void updateDoc(doc(db, 'rooms', roomCode), {
+        matchStartedAtMs: Date.now(),
+        levelId: payload.levelId,
+        gameMode: payload.gameMode,
+        shootFormat: payload.shootFormat,
+        targetKills,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    },
+    [roomCode]
+  );
+
   const leaveRoom = useCallback(async () => {
     const activeCode = roomCode;
     const uid = auth.currentUser?.uid;
@@ -1731,6 +1758,7 @@ export function useSquadConnection(): SquadConnectionState {
     setRoomCode(null);
     setIsPublicRoom(false);
     setRoomLevelId(null);
+    setRoomMatchStartedAtMs(0);
     setMembers([]);
     setMessages([]);
     setPings([]);
@@ -1971,6 +1999,7 @@ export function useSquadConnection(): SquadConnectionState {
     isRoomHost: Boolean(roomHostId && user?.uid && roomHostId === user.uid),
     isPublicRoom,
     roomLevelId,
+    roomMatchStartedAtMs,
     roomGameMode,
     roomShootFormat,
     roomTargetKills,
@@ -1996,6 +2025,7 @@ export function useSquadConnection(): SquadConnectionState {
     joinRoom,
     findOrCreateOnlineMatch,
     setRoomLevel,
+    launchRoomMatch,
     setRoomModeAndFormat,
     leaveRoom,
     sendChat,

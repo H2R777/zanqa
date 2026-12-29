@@ -86,12 +86,26 @@ export function RondaRoomHub({
 
   // --- Supabase Presence sync: real friends in the same room replace fake seats ---
   const [syncPeers, setSyncPeers] = useState<RondaSyncPeer[]>([]);
+  // Deterministic host election: smallest peerId wins on EVERY client (same
+  // presence set -> same host), immune to phone clock skew that made both
+  // players think they were host and launch two different games.
+  const syncHostId = [...syncPeers.map((p) => p.id), rondaSync.peerId].reduce(
+    (best, id) => (id < best ? id : best),
+    rondaSync.peerId
+  );
+  const acceptedLaunchAtRef = useRef<number>(0);
   const activeRoomRef = useRef<RondaRoom | null>(null);
   useEffect(() => {
     activeRoomRef.current = activeRoom;
   }, [activeRoom]);
 
   function startSyncedRoom(room: RondaRoom, launch: RondaLaunchPayload) {
+    // Ignore re-delivered copies of the same launch (launch-request resends).
+    if (launch.launchedAt && launch.launchedAt === acceptedLaunchAtRef.current) return;
+    // If we are not seated in this launch, entering would put us in the
+    // wrong seat (seat 0) and split the game — stay in the lobby instead.
+    if (!launch.seats.some((seat) => seat.id === rondaSync.peerId)) return;
+    acceptedLaunchAtRef.current = launch.launchedAt ?? 0;
     const mode = (
       ['1v1', '2v2', '4v4', 'quick'].includes(launch.mode) ? launch.mode : room.mode
     ) as RondaMatchMode;
@@ -301,7 +315,7 @@ export function RondaRoomHub({
     // presence list has not caught up yet (friends actually in the channel
     // still receive the broadcast and join the same game).
     if (rondaSync.isConnected) {
-      if (syncPeers.length > 1 && syncPeers[0]?.id !== rondaSync.peerId) {
+      if (syncPeers.length > 1 && syncHostId !== rondaSync.peerId) {
         setJoinError('Only the room host can start — waiting for host to start…');
         return;
       }
@@ -329,7 +343,7 @@ export function RondaRoomHub({
           ...syncPeers.map((p, i) => ({
             id: p.id,
             name: p.id === rondaSync.peerId ? playerName : p.name,
-            isHost: i === 0,
+            isHost: p.id === syncHostId,
             isBot: false,
             ready: true,
             team: (i % 2 === 0 ? 0 : 1) as 0 | 1,
@@ -693,12 +707,12 @@ export function RondaRoomHub({
                   <button
                     type="button"
                     data-testid="ronda-start-game-btn"
-                    disabled={syncPeers.length > 1 && syncPeers[0]?.id !== rondaSync.peerId}
+                    disabled={syncPeers.length > 1 && syncHostId !== rondaSync.peerId}
                     onClick={handleLaunchFromLobby}
                     className="flex-1 py-2.5 px-5 rounded-xl bg-gradient-to-r from-[#f97316] to-[#dc2626] hover:from-[#fb923c] hover:to-[#ef4444] text-white font-display text-xl font-black tracking-wide inline-flex items-center justify-center gap-2 shadow-lg border border-[#fde68a]/40 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Play className="w-4 h-4 fill-current" />
-                    {syncPeers.length > 1 && syncPeers[0]?.id !== rondaSync.peerId
+                    {syncPeers.length > 1 && syncHostId !== rondaSync.peerId
                       ? 'Waiting for host…'
                       : 'Start RONDA Game'}
                   </button>

@@ -39,9 +39,11 @@ interface TitleScene3DProps {
   fpsCap: FpsCap;
   selectedCharacter: CharacterId;
   gender: 'male' | 'female';
+  /** Squad mates standing beside the hero in the lobby scene. */
+  companions?: Array<{ key: string; character: CharacterId }>;
 }
 
-export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender }: TitleScene3DProps) {
+export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, companions }: TitleScene3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [webglFallback, setWebglFallback] = useState(false);
   const selectedCharRef = useRef<CharacterId>(selectedCharacter);
@@ -55,6 +57,11 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender }: Tit
   useEffect(() => {
     genderRef.current = gender;
   }, [gender]);
+
+  const companionsRef = useRef<Array<{ key: string; character: CharacterId }>>(companions ?? []);
+  useEffect(() => {
+    companionsRef.current = companions ?? [];
+  }, [companions]);
 
   useEffect(() => {
     pacerRef.current?.setFpsCap(fpsCap);
@@ -325,6 +332,16 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender }: Tit
     heroRig.auraRing.visible = false;
     scene.add(heroRig.group);
 
+    // Squad companions standing beside the hero (their characters appear
+    // next to yours as soon as they join your squad/room).
+    const companionRigs = new Map<string, { rig: RunnerRig; character: CharacterId }>();
+    const COMPANION_SLOTS: Array<[number, number]> = [
+      [-1.45, 0.25],
+      [1.45, 0.25],
+      [-2.75, 0.55],
+      [2.75, 0.55],
+    ];
+
     // Floating Golden Brass Echo Beacons
     const echoCoords: Array<[number, number, number]> = [
       [-6.5, 4.7, -1.6],
@@ -451,6 +468,59 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender }: Tit
           dt
         );
 
+        // Reconcile companion rigs with the current squad roster.
+        {
+          const wanted = companionsRef.current;
+          for (const [key, entry] of [...companionRigs.entries()]) {
+            if (!wanted.some((c) => c.key === key)) {
+              scene.remove(entry.rig.group);
+              entry.rig.dispose();
+              companionRigs.delete(key);
+            }
+          }
+          wanted.forEach((comp, i) => {
+            let entry = companionRigs.get(comp.key);
+            if (entry && entry.character !== comp.character) {
+              scene.remove(entry.rig.group);
+              entry.rig.dispose();
+              companionRigs.delete(comp.key);
+              entry = undefined;
+            }
+            if (!entry) {
+              const rig = buildRunnerRig(comp.character, false, textures, comp.character === 'salma' ? 'female' : 'male');
+              const slot = COMPANION_SLOTS[i % COMPANION_SLOTS.length];
+              rig.group.position.set(0.85 + slot[0], 2.42, 7.2 - slot[1]);
+              rig.group.rotation.y = 0;
+              rig.group.scale.setScalar(1.24);
+              rig.auraRing.visible = false;
+              scene.add(rig.group);
+              entry = { rig, character: comp.character };
+              companionRigs.set(comp.key, entry);
+            }
+            animateRunnerRig(
+              entry.rig,
+              {
+                vx: 0,
+                vy: 0,
+                onGround: true,
+                facing: 1,
+                yaw: -0.44,
+                runCycle: 0,
+                wallSlideSide: 0,
+                vaultTimer: 0,
+                dashTimer: 0,
+                rollTimer: 0,
+                scaleX: 1,
+                scaleY: 1,
+                speakingLevel: 0,
+                heroPose: true,
+                time: t + i * 0.63,
+              },
+              dt
+            );
+          });
+        }
+
         for (let i = 0; i < echoes.length; i++) {
           const g = echoes[i].group;
           g.rotation.y = t * 1.4 + i;
@@ -482,6 +552,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender }: Tit
       glRenderer.domElement.removeEventListener('webglcontextlost', onLost);
       glRenderer.domElement.removeEventListener('webglcontextrestored', onRestored);
       heroRig.dispose();
+      for (const entry of companionRigs.values()) entry.rig.dispose();
       titleTexture.dispose();
       for (const e of echoes) e.dispose();
       for (const d of disposables) d.dispose();

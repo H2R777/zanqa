@@ -273,7 +273,7 @@ export function ClashArenaView({
     () => typeof window !== 'undefined' && window.matchMedia('(pointer:fine)').matches
   );
   // PC mouse-look via Pointer Lock (click the view to capture the mouse).
-  const { locked: pointerLocked, requestLock } = usePointerLockLook((dx, dy) => {
+  const { locked: pointerLocked, requestLock, toggleLock } = usePointerLockLook((dx, dy) => {
     const mapped = mapScreenDeltaToLandscape(dx, dy);
     const hl = hudLayoutRef.current;
     const sens = playerRef.current?.ads ? 0.0042 * hl.adsSens : 0.0062 * hl.lookSens;
@@ -575,6 +575,7 @@ export function ClashArenaView({
       else if (e.code === 'Digit2') switchWeapon('ump45');
       else if (e.code === 'Digit3') switchWeapon('mp40');
       else if (e.code === 'KeyP' || e.code === 'Escape') setPaused((prev) => !prev);
+      else if (e.code === 'KeyL') toggleLock(viewportRef.current);
       else if (e.code === 'KeyM') {
         setMuted((prev) => {
           zanqaAudio.muted = !prev;
@@ -1593,7 +1594,7 @@ export function ClashArenaView({
         <div className="pointer-events-none fixed bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-white/15 bg-black/55 px-3.5 py-1.5 text-[10px] font-bold tracking-wider text-white/85 backdrop-blur-sm whitespace-nowrap">
           {pointerLocked
             ? 'MOUSE AIM LOCKED · ESC TO RELEASE'
-            : 'PC · CLICK VIEW: MOUSE AIM · WASD MOVE · CLICK FIRE · RIGHT-CLICK AIM · SPACE JUMP · SHIFT DASH · F PUSH'}
+            : 'PC · CLICK VIEW OR PRESS L: MOUSE AIM · WASD MOVE · CLICK FIRE · RIGHT-CLICK AIM · SPACE JUMP · SHIFT DASH'}
         </div>
       )}
 

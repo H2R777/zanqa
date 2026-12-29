@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Crosshair, Map as MapIcon, Play, Spade, Users, X } from 'lucide-react';
 import {
   CharacterId,
@@ -43,6 +43,8 @@ import { HubModalKind, HubSideModals } from './components/HubSideModals';
 import { GameModeSelectorModal, HubGameMode } from './components/GameModeSelectorModal';
 import { AccountModal } from './components/AccountModal';
 import { PartyPanelModal } from './components/PartyPanelModal';
+import { FriendsModal } from './components/FriendsModal';
+import { useFriends } from './hooks/useFriends';
 import { VoiceAudioOutputs } from './components/VoiceAudioOutputs';
 import { LandscapeGuard, enterLandscapeFullscreen } from './components/LandscapeGuard';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -115,6 +117,7 @@ export default function App() {
   const [modeSelectorOpen, setModeSelectorOpen] = useState(false);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [partyModalOpen, setPartyModalOpen] = useState(false);
+  const [friendsOpen, setFriendsOpen] = useState(false);
   const [shootFormat, setShootFormat] = useState<ShootFormat>(() => {
     if (typeof window !== 'undefined') {
       const fmt = new URLSearchParams(window.location.search).get('format');
@@ -148,6 +151,7 @@ export default function App() {
     authReady: squad.authReady,
     user: squad.user,
   });
+  const friendsState = useFriends(partyAccount.account.signedIn ? partyAccount.account.uid : null);
 
   const [selectedCharacter, setSelectedCharacter] = useState<CharacterId>(() =>
     defaultCharacterForGender(partyAccount.account.gender)
@@ -197,7 +201,7 @@ export default function App() {
     [partyAccount]
   );
 
-  const handleLaunchGame = useCallback(
+  const enterGameplay = useCallback(
     (overrideMode?: GameMode, overrideFormat?: ShootFormat) => {
       voice.unlockAudio();
       enterLandscapeFullscreen();
@@ -224,13 +228,24 @@ export default function App() {
           targetScore: 21,
           roomName: squad.roomCode ? `RONDA · ${squad.roomCode}` : 'RONDA',
         });
-        setActiveRondaRoom(fillRondaRoomWithBots(room));
-        setMode('ronda');
+        if (squad.roomCode) {
+          // Inside a shared squad room, RONDA plays on the room's own code:
+          // the room creator launches one synced match and pulls everyone
+          // in at the same moment (guests wait for the launch).
+          void startSyncedRondaFromRoom(
+            { ...room, code: squad.roomCode },
+            squad.isRoomHost,
+            squad.members.length
+          );
+        } else {
+          setActiveRondaRoom(fillRondaRoomWithBots(room));
+          setMode('ronda');
+        }
       } else {
         setMode('game');
       }
     },
-    [gameMode, partyAccount.account.displayName, shootFormat, squad.roomCode, voice]
+    [gameMode, partyAccount.account.displayName, shootFormat, squad.roomCode, squad.isRoomHost, squad.members.length, voice]
   );
 
   const handleSelectHubMode = useCallback((next: HubGameMode) => {
@@ -255,7 +270,139 @@ export default function App() {
     [voice]
   );
 
+  // Public launch entry: when WE created the squad room, pressing Play is
+  // the simultaneous start signal for every member (matchStartedAtMs bump).
+  const handleLaunchGame = useCallback(
+    (overrideMode?: GameMode, overrideFormat?: ShootFormat) => {
+      const targetMode = overrideMode ?? gameMode;
+      if (squad.roomCode && squad.isRoomHost && squad.members.length > 1) {
+        squad.launchRoomMatch({
+          levelId: currentLevel.id,
+          gameMode: targetMode,
+          shootFormat: overrideFormat ?? shootFormat,
+        });
+      }
+      enterGameplay(overrideMode, overrideFormat);
+    },
+    [
+      currentLevel.id,
+      enterGameplay,
+      gameMode,
+      shootFormat,
+      squad.isRoomHost,
+      squad.launchRoomMatch,
+      squad.members.length,
+      squad.roomCode,
+    ]
+  );
+
+  // Everyone else in the room enters at the same moment the creator launches.
+  const lastRoomLaunchRef = useRef(0);
+  const roomLaunchPrimedRef = useRef(false);
+  useEffect(() => {
+    const ms = squad.roomMatchStartedAtMs;
+    if (!ms) {
+      roomLaunchPrimedRef.current = false;
+      lastRoomLaunchRef.current = 0;
+      return;
+    }
+    if (!roomLaunchPrimedRef.current) {
+      roomLaunchPrimedRef.current = true;
+      lastRoomLaunchRef.current = ms;
+      return;
+    }
+    if (ms === lastRoomLaunchRef.current) return;
+    lastRoomLaunchRef.current = ms;
+    if (squad.isRoomHost) return;
+    if (mode !== 'title') return;
+    setCurrentLevel(getLevelById(squad.roomLevelId || currentLevel.id));
+    enterGameplay(squad.roomGameMode, squad.roomShootFormat);
+  }, [
+    squad.roomMatchStartedAtMs,
+    squad.isRoomHost,
+    squad.roomLevelId,
+    squad.roomGameMode,
+    squad.roomShootFormat,
+    mode,
+    enterGameplay,
+    currentLevel.id,
+  ]);
+
   // Squad-aware launch helper: if in a multi-player party as leader, create a shared room and pull everyone in!
+  // One synced RONDA entry used by party launches AND squad-room launches.
+  // Host: join the room channel, wait for the expected players to appear in
+  // presence, then broadcast ONE launch (shared seed + absolute seats).
+  // Guest: join the same code and wait for that launch, then enter together.
+  async function startSyncedRondaFromRoom(baseRoom: RondaRoom, isHost: boolean, expectedPeers: number) {
+    const code = baseRoom.code;
+    const myName = partyAccount.account.displayName;
+    if (isHost) {
+      const connected = await rondaSync.connect(code, myName);
+      if (connected === null) {
+        handleStartRondaMatch(fillRondaRoomWithBots(baseRoom));
+        return;
+      }
+      const expected = Math.max(1, expectedPeers);
+      const deadline = Date.now() + 12000;
+      while (Date.now() < deadline && rondaSync.peers.length < expected) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      const peers =
+        rondaSync.peers.length > 0
+          ? rondaSync.peers
+          : [{ id: rondaSync.peerId, name: myName, joinedAt: Date.now() }];
+      const seats: RondaSyncSeat[] = peers.map((peer) => ({
+        id: peer.id,
+        name: peer.id === rondaSync.peerId ? myName : peer.name,
+        isBot: false,
+      }));
+      if (!seats.some((seat) => seat.id === rondaSync.peerId)) {
+        seats.unshift({ id: rondaSync.peerId, name: myName, isBot: false });
+      }
+      let bi = 0;
+      while (seats.length < baseRoom.maxPlayers && bi < RONDA_BOT_NAMES.length) {
+        const botName = RONDA_BOT_NAMES[bi];
+        bi += 1;
+        if (!seats.some((seat) => seat.name === botName)) {
+          seats.push({ id: `bot-${botName}`, name: botName, isBot: true });
+        }
+      }
+      const launch: RondaLaunchPayload = {
+        seed: randomSeed(),
+        seats: seats.slice(0, baseRoom.maxPlayers),
+        mode: baseRoom.mode,
+        targetScore: baseRoom.targetScore || 21,
+        launchedAt: Date.now(),
+      };
+      rondaSync.send('launch', { ...launch });
+      rondaSync.lastLaunch = { ...launch, from: rondaSync.peerId };
+      handleStartRondaMatch(buildSyncedRondaRoom(baseRoom, launch));
+      return;
+    }
+    let started = false;
+    let unsubLaunch: () => void = () => {};
+    unsubLaunch = rondaSync.onLaunch((payload) => {
+      if (started) return;
+      if (!payload.seats.some((seat) => seat.id === rondaSync.peerId)) return;
+      started = true;
+      unsubLaunch();
+      handleStartRondaMatch(buildSyncedRondaRoom(baseRoom, payload));
+    });
+    const connected = await rondaSync.connect(code, myName);
+    if (connected === null) {
+      unsubLaunch();
+      handleStartRondaMatch(fillRondaRoomWithBots(baseRoom));
+      return;
+    }
+    setTimeout(() => rondaSync.send('launch-request', {}), 400);
+    setTimeout(() => {
+      if (started) return;
+      started = true;
+      unsubLaunch();
+      handleStartRondaMatch(fillRondaRoomWithBots(baseRoom));
+    }, 30000);
+  }
+
   const launchWithOptionalSquad = useCallback(
     async (targetMode: HubGameMode, opts?: { format?: ShootFormat; level?: LevelDefinition }) => {
       voice.unlockAudio();
@@ -295,53 +442,10 @@ export default function App() {
             shootFormat: fmt,
             rondaMode: chosenRondaMode,
           });
-          // Same-room RONDA: join the shared presence channel for this code,
-          // wait until the party members show up, then launch ONE synced
-          // match (shared seed + seats) so everyone deals the same cards
-          // and plays together instead of solo vs AI on each device.
-          const connected = await rondaSync.connect(room.code, partyAccount.account.displayName);
-          if (connected !== null) {
-            const expected = partyAccount.party!.memberIds.length;
-            const deadline = Date.now() + 6000;
-            while (Date.now() < deadline && rondaSync.peers.length < expected) {
-              await new Promise((r) => setTimeout(r, 250));
-            }
-            const peers =
-              rondaSync.peers.length > 0
-                ? rondaSync.peers
-                : [{ id: rondaSync.peerId, name: partyAccount.account.displayName, joinedAt: Date.now() }];
-            const seats: RondaSyncSeat[] = peers.map((peer) => ({
-              id: peer.id,
-              name: peer.id === rondaSync.peerId ? partyAccount.account.displayName : peer.name,
-              isBot: false,
-            }));
-            if (!seats.some((seat) => seat.id === rondaSync.peerId)) {
-              seats.unshift({
-                id: rondaSync.peerId,
-                name: partyAccount.account.displayName,
-                isBot: false,
-              });
-            }
-            let bi = 0;
-            while (seats.length < room.maxPlayers && bi < RONDA_BOT_NAMES.length) {
-              const botName = RONDA_BOT_NAMES[bi];
-              bi += 1;
-              if (!seats.some((seat) => seat.name === botName)) {
-                seats.push({ id: `bot-${botName}`, name: botName, isBot: true });
-              }
-            }
-            const launch: RondaLaunchPayload = {
-              seed: randomSeed(),
-              seats: seats.slice(0, room.maxPlayers),
-              mode: chosenRondaMode,
-              targetScore: 21,
-              launchedAt: Date.now(),
-            };
-            rondaSync.send('launch', { ...launch });
-            rondaSync.lastLaunch = { ...launch, from: rondaSync.peerId };
-            handleStartRondaMatch(buildSyncedRondaRoom(room, launch));
-            return;
-          }
+          // Same-room RONDA via the shared starter (join presence, wait for
+          // the party to arrive, broadcast one shared-seed launch).
+          await startSyncedRondaFromRoom(room, true, partyAccount.party!.memberIds.length);
+          return;
         }
         handleStartRondaMatch(room);
         return;
@@ -415,33 +519,12 @@ export default function App() {
           targetScore: 21,
           roomName: 'RONDA',
         });
-        // Same-room RONDA: join the host's presence channel and wait for the
-        // shared launch (same seed + same seats) instead of dealing a
-        // private solo game vs AI on this device.
+        // Same-room RONDA via the shared starter (wait for the host launch
+        // on this code instead of dealing a private solo game vs AI).
         const code = (launch.roomCode || '').trim().toUpperCase();
         if (code) {
-          const baseRoom: RondaRoom = { ...localRoom, code };
-          let started = false;
-          let unsubLaunch: () => void = () => {};
-          unsubLaunch = rondaSync.onLaunch((payload) => {
-            if (started) return;
-            started = true;
-            unsubLaunch();
-            handleStartRondaMatch(buildSyncedRondaRoom(baseRoom, payload));
-          });
-          const connected = await rondaSync.connect(code, partyAccount.account.displayName);
-          if (connected !== null) {
-            // Host may have launched just before we connected — ask for a re-send.
-            setTimeout(() => rondaSync.send('launch-request', {}), 400);
-            setTimeout(() => {
-              if (started) return;
-              started = true;
-              unsubLaunch();
-              handleStartRondaMatch(baseRoom);
-            }, 15000);
-            return;
-          }
-          unsubLaunch();
+          await startSyncedRondaFromRoom({ ...localRoom, code }, false, 0);
+          return;
         }
         handleStartRondaMatch(localRoom);
         return;
@@ -508,6 +591,17 @@ export default function App() {
   useEffect(() => {
     document.body.dataset.state = mode;
   }, [mode]);
+
+  // Squad mates' characters standing beside mine in the lobby scene.
+  const squadCompanions = (partyAccount.party?.members || [])
+    .filter((m) => m.uid !== partyAccount.account.uid)
+    .map((m) => {
+      const roomMate = squad.members.find((rm) => rm.id === m.uid);
+      return {
+        key: m.uid,
+        character: roomMate?.character ?? defaultCharacterForGender(m.gender),
+      };
+    });
 
   const rondaOpponents = activeRondaRoom
     ? activeRondaRoom.players.filter((p) => p.id !== 'local-host').map((p) => p.name)
@@ -581,12 +675,15 @@ export default function App() {
             selectedGameMode={hubGameMode}
             graphics={graphics}
             squadRoomCode={squad.roomCode}
+            squadCompanions={squadCompanions}
             isFullscreen={isFullscreen}
             onToggleFullscreen={toggleFullscreen}
             onOpenAccount={() => {
               partyAccount.clearFeedback();
               setAccountModalOpen(true);
             }}
+            onOpenFriends={() => setFriendsOpen(true)}
+            friendsPendingCount={friendsState.pendingIncoming.length}
             onOpenParty={() => {
               partyAccount.clearFeedback();
               setPartyModalOpen(true);
@@ -649,6 +746,15 @@ export default function App() {
             onLeaveParty={partyAccount.leaveParty}
             onKickMember={partyAccount.kickMember}
             onClose={() => setPartyModalOpen(false)}
+          />
+
+          <FriendsModal
+            open={friendsOpen}
+            account={partyAccount.account}
+            friends={friendsState}
+            onSignIn={partyAccount.signInWithGmail}
+            onInviteByAccountId={partyAccount.inviteByAccountId}
+            onClose={() => setFriendsOpen(false)}
           />
 
           {/* Unified Format (1v1 / 2v2 / 4v4) & Friend Room Launcher for ALL modes */}

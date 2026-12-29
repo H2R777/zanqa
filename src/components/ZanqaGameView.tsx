@@ -249,7 +249,7 @@ export function ZanqaGameView({
   const [finePointer] = useState(
     () => typeof window !== 'undefined' && window.matchMedia('(pointer:fine)').matches
   );
-  const { locked: pointerLocked, requestLock } = usePointerLockLook((dx, dy) => {
+  const { locked: pointerLocked, requestLock, toggleLock } = usePointerLockLook((dx, dy) => {
     const mapped = mapScreenDeltaToLandscape(dx, dy);
     camYawRef.current -= mapped.dx * 0.0052;
     camPitchRef.current = Math.max(-0.34, Math.min(0.84, camPitchRef.current + mapped.dy * 0.0052 * 0.85));
@@ -621,6 +621,8 @@ export function ZanqaGameView({
       } else if (code === 'KeyF') {
         e.preventDefault();
         edgesRef.current.pushPressed = true;
+      } else if (code === 'KeyL') {
+        toggleLock(mountRef.current);
       } else if (code === 'KeyP' || code === 'Escape') {
         togglePause();
       } else if (code === 'KeyM') {
@@ -1683,7 +1685,7 @@ export function ZanqaGameView({
         <div className="pointer-events-none fixed bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-white/15 bg-black/55 px-3.5 py-1.5 text-[10px] font-bold tracking-wider text-white/85 backdrop-blur-sm whitespace-nowrap">
           {pointerLocked
             ? 'MOUSE AIM LOCKED · ESC TO RELEASE'
-            : 'PC · CLICK VIEW: MOUSE AIM · WASD / ARROWS MOVE · SPACE JUMP'}
+            : 'PC · CLICK VIEW OR PRESS L: MOUSE AIM · WASD / ARROWS MOVE · SPACE JUMP'}
         </div>
       )}
 
