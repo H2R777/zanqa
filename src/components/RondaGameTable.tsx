@@ -8,6 +8,7 @@ import {
   Minimize2,
   RotateCcw,
   Sparkles,
+  Timer,
   Trophy,
   Volume2,
   VolumeX,
@@ -252,6 +253,54 @@ export function RondaGameTable({
     }, 2000);
     return () => clearTimeout(t);
   }, [assetsReady, game.phase, game.currentTurnIndex, game.dealNumber, game.roundNumber, syncActive, localSeatIndex]);
+
+  // 30-second turn timer: every player gets 30s to play; on expiry a card is
+  // played automatically (bot logic picks it). Solo: this client drives.
+  // Synced rooms: only the host (seat 0) enforces — the same authority that
+  // drives bots — so a timeout can never double-play or split the table.
+  const [secondsLeft, setSecondsLeft] = useState(30);
+  useEffect(() => {
+    if (!assetsReady || game.phase !== 'playing') {
+      setSecondsLeft(30);
+      return;
+    }
+    setSecondsLeft(30);
+    const startedAt = Date.now();
+    const iv = setInterval(() => {
+      setSecondsLeft(Math.max(0, 30 - Math.floor((Date.now() - startedAt) / 1000)));
+    }, 250);
+    const to = setTimeout(() => {
+      const g = gameRef.current;
+      if (g.phase !== 'playing') return;
+      if (syncActive && localSeatIndex !== 0) return;
+      const idx = g.currentTurnIndex;
+      const cardId = chooseBotCardId(g);
+      if (!cardId) return;
+      if (syncActive) {
+        rondaSync.send('play', { cardId, seatIndex: idx });
+      }
+      setGame((prev) => {
+        if (prev.phase !== 'playing' || prev.currentTurnIndex !== idx) return prev;
+        const next = playRondaCard(prev, cardId);
+        if (next.lastPlay?.captured.length) zanqaAudio.cardCapture(next.lastPlay.captured.length);
+        else zanqaAudio.cardSlap();
+        return next;
+      });
+    }, 30000);
+    return () => {
+      clearInterval(iv);
+      clearTimeout(to);
+    };
+  }, [
+    assetsReady,
+    game.phase,
+    game.currentTurnIndex,
+    game.dealNumber,
+    game.roundNumber,
+    game.lastPlay?.card.id,
+    syncActive,
+    localSeatIndex,
+  ]);
 
   // Report match completion rewards once
   useEffect(() => {
@@ -723,6 +772,18 @@ export function RondaGameTable({
                   {game.responseChain.level >= 2 ? 10 : 5})
                 </p>
               )}
+            {game.phase === 'playing' && (
+              <p
+                className={`inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider rounded-full px-3 py-1 border ${
+                  secondsLeft <= 5
+                    ? 'bg-rose-500/25 border-rose-400/60 text-rose-200'
+                    : 'bg-black/35 border-white/15 text-[var(--color-sand-cream)]/85'
+                }`}
+              >
+                <Timer className="w-3.5 h-3.5" />
+                {secondsLeft > 0 ? `${secondsLeft}s` : 'Auto-play…'}
+              </p>
+            )}
           </div>
 
           {/* Right Seat (2v2 only) */}
