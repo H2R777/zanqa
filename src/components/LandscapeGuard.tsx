@@ -59,7 +59,13 @@ export function enterLandscapeFullscreen(): void {
         void docEl
           .requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions)
           .then(() => lockOrientation())
-          .catch(() => lockOrientation());
+          .catch(() => {
+            // Engines that reject the options object get a plain retry.
+            void docEl
+              .requestFullscreen()
+              .then(() => lockOrientation())
+              .catch(() => lockOrientation());
+          });
         return;
       }
       if (typeof docEl.webkitRequestFullscreen === 'function') {

@@ -1716,6 +1716,22 @@ export function ZanqaGameView({
         >
           <SlidersHorizontal className="w-4 h-4" />
         </button>
+
+        <button
+          type="button"
+          tabIndex={-1}
+          data-testid="parkour-fullscreen-toggle"
+          onClick={(e) => {
+            e.currentTarget.blur();
+            toggleFullscreen();
+          }}
+          aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+          aria-pressed={isFullscreen}
+          title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+          className="pointer-events-auto hud-surface w-9 h-9 sm:w-10 sm:h-10 rounded-lg flex items-center justify-center text-[#38bdf8] hover:bg-[#2a2247] transition-colors"
+        >
+          {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+        </button>
       </div>
 
       {/* Transient Parkour / Push Banner */}

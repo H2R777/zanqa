@@ -31,7 +31,14 @@ export async function toggleDocumentFullscreen(): Promise<boolean> {
     }
 
     if (typeof root.requestFullscreen === 'function') {
-      await root.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions);
+      try {
+        // Hides browser chrome (address/navigation bars) where supported.
+        await root.requestFullscreen({ navigationUI: 'hide' } as FullscreenOptions);
+      } catch {
+        // Older engines reject the options object — retry plainly so the
+        // dedicated fullscreen button still works there.
+        await root.requestFullscreen();
+      }
       return true;
     }
     if (typeof root.webkitRequestFullscreen === 'function') {
