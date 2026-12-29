@@ -26,9 +26,9 @@ export interface AimAssistParams {
 const DEG = Math.PI / 180;
 
 const LEVEL_PARAMS: Record<Exclude<AimAssistLevel, 0>, AimAssistParams> = {
-  1: { coneRad: 2.2 * DEG, blend: 0.35 },
-  2: { coneRad: 3.8 * DEG, blend: 0.55 },
-  3: { coneRad: 5.5 * DEG, blend: 0.75 },
+  1: { coneRad: 3.0 * DEG, blend: 0.5 },
+  2: { coneRad: 5.0 * DEG, blend: 0.7 },
+  3: { coneRad: 7.5 * DEG, blend: 0.88 },
 };
 
 /** Null when the level is Off. ADS narrows the cone (you're already precise). */

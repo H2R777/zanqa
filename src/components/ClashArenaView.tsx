@@ -1114,7 +1114,7 @@ export function ClashArenaView({
           // aim chest -> head, and the camera follows the climb up.
           if (assistAdj?.targetId) {
             if (heldRef.current.fire) {
-              assistRiseRef.current = Math.min(1, assistRiseRef.current + wDef.fireIntervalSec / 0.3);
+              assistRiseRef.current = Math.min(1, assistRiseRef.current + wDef.fireIntervalSec / 0.45);
               camPitchRef.current += (assistAdj.pitch - camPitchRef.current) * 0.3;
             }
           }

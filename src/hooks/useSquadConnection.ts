@@ -730,6 +730,16 @@ export function useSquadConnection(): SquadConnectionState {
   // Host-authoritative arena hit resolution (replaces server.ts on Vercel):
   // the shooter already raycast the shot, the host validates team/aliveness/
   // range, applies weapon damage, then broadcasts shot + hit + scoreboard.
+  /** Revives a player in the host's authoritative table (after respawn). */
+  const hostRevivePlayer = useCallback((memberId: string) => {
+    if (!memberId) return;
+    const entry = hostArenaRef.current.players.get(memberId);
+    if (entry) {
+      entry.hp = 100;
+      entry.alive = true;
+    }
+  }, []);
+
   const hostProcessShoot = useCallback(
     (msg: Record<string, unknown>) => {
       const myId = auth.currentUser?.uid ?? '';
@@ -766,6 +776,13 @@ export function useSquadConnection(): SquadConnectionState {
           name: targetPkt?.name,
           weapon: targetPkt?.weapon,
         });
+        // Safety net: if the victim's live packets say alive but our table
+        // still has them dead (missed respawn relay), revive them so damage
+        // keeps flowing instead of being rejected forever.
+        if (!target.alive && targetPkt?.alive === true) {
+          target.hp = 100;
+          target.alive = true;
+        }
         const friendly =
           st.format !== 'ffa' && shooter.team !== 'ffa' && shooter.team === target.team;
         const hitDist = Math.hypot(
@@ -1011,12 +1028,10 @@ export function useSquadConnection(): SquadConnectionState {
               ts: Date.now(),
             });
           }
-          const hostEntry = hostArenaRef.current.players.get(rid);
-          if (hostEntry) {
-            hostEntry.hp = 100;
-            hostEntry.alive = true;
-          }
         }
+        // Host table revive includes OURSELVES (host respawning must clear
+        // its own dead entry, or every later shot at the host is rejected).
+        if (rid) hostRevivePlayer(rid);
         return;
       }
 
@@ -1155,7 +1170,7 @@ export function useSquadConnection(): SquadConnectionState {
         });
       }
     },
-    [broadcastMesh, broadcastHostScoreboard, ensureHostPlayer, hostApplyConfig, hostEnsureAllPlayers, hostPlaceIce, hostProcessShoot, hostResetArena]
+    [broadcastMesh, broadcastHostScoreboard, ensureHostPlayer, hostApplyConfig, hostEnsureAllPlayers, hostPlaceIce, hostProcessShoot, hostResetArena, hostRevivePlayer]
   );
 
   useEffect(() => {
@@ -1186,9 +1201,10 @@ export function useSquadConnection(): SquadConnectionState {
         else if (payload.type === 'arena:ice') hostPlaceIce(mesh);
         else if (payload.type === 'arena:reset') hostResetArena();
         else if (payload.type === 'arena:config') hostApplyConfig(mesh);
+        else if (payload.type === 'arena:respawn') hostRevivePlayer(myId);
       }
     },
-    [broadcastMesh, hostApplyConfig, hostPlaceIce, hostProcessShoot, hostResetArena, toMeshPayload]
+    [broadcastMesh, hostApplyConfig, hostPlaceIce, hostProcessShoot, hostResetArena, hostRevivePlayer, toMeshPayload]
   );
 
 
