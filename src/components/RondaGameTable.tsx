@@ -91,12 +91,12 @@ const FELT_TINTS: Record<TableFeltId, string> = {
 };
 
 const CALLOUT_STYLES: Record<RondaCallout['kind'], string> = {
-  ronda: 'from-[#f59e0b] via-[#fbbf24] to-[#d97706] text-[#1a0f02] border-[#fef08a]',
-  tringa: 'from-[#a855f7] via-[#f43f5e] to-[#f59e0b] text-white border-[#fde68a]',
-  missa: 'from-[#0ea5e9] via-[#38bdf8] to-[#1d4ed8] text-white border-[#bae6fd]',
-  este: 'from-[#ef4444] via-[#f97316] to-[#f59e0b] text-white border-[#fed7aa]',
-  chain: 'from-[#10b981] via-[#34d399] to-[#059669] text-[#052e16] border-[#bbf7d0]',
-  carta: 'from-[#eab308] via-[#fde047] to-[#f59e0b] text-[#1a1102] border-white',
+  ronda: 'from-[#f59e0b]/80 via-[#fbbf24]/80 to-[#d97706]/80 text-[#1a0f02] border-[#fef08a]/70',
+  tringa: 'from-[#a855f7]/80 via-[#f43f5e]/80 to-[#f59e0b]/80 text-white border-[#fde68a]/70',
+  missa: 'from-[#0ea5e9]/80 via-[#38bdf8]/80 to-[#1d4ed8]/80 text-white border-[#bae6fd]/70',
+  este: 'from-[#ef4444]/80 via-[#f97316]/80 to-[#f59e0b]/80 text-white border-[#fed7aa]/70',
+  chain: 'from-[#10b981]/80 via-[#34d399]/80 to-[#059669]/80 text-[#052e16] border-[#bbf7d0]/70',
+  carta: 'from-[#eab308]/80 via-[#fde047]/80 to-[#f59e0b]/80 text-[#1a1102] border-white/70',
 };
 
 export function RondaGameTable({
@@ -141,7 +141,6 @@ export function RondaGameTable({
     cards: RondaGameState['table'];
     dirClass: string;
   } | null>(null);
-  const [shaking, setShaking] = useState(false);
   const [burstKey, setBurstKey] = useState(0);
   const [preload, setPreload] = useState<CardPreloadProgress>(() => getCardPreloadSnapshot());
   const rewardedRef = useRef(false);
@@ -218,9 +217,7 @@ export function RondaGameTable({
     setActiveBanner(newest);
     zanqaAudio.rondaCallout(newest.kind);
     if (newest.kind === 'este' || newest.kind === 'missa' || newest.kind === 'tringa' || newest.kind === 'ronda') {
-      setShaking(true);
       setBurstKey((k) => k + 1);
-      setTimeout(() => setShaking(false), 300);
     }
     const t = setTimeout(() => {
       setActiveBanner((cur) => (cur?.id === newest.id ? null : cur));
@@ -537,9 +534,7 @@ export function RondaGameTable({
   return (
     <div
       data-testid="ronda-game-table"
-      className={`fixed inset-0 z-50 overflow-hidden select-none bg-[#0a1a16] text-[var(--color-sand-cream)] flex flex-col ${
-        shaking ? 'ronda-shake' : ''
-      }`}
+      className="fixed inset-0 z-50 overflow-hidden select-none bg-[#0a1a16] text-[var(--color-sand-cream)] flex flex-col"
     >
       {/* Felt Table Surface Background */}
       <img
@@ -913,15 +908,15 @@ export function RondaGameTable({
         <div
           key={activeBanner.id}
           data-testid="ronda-callout-banner"
-          className="pointer-events-none fixed left-1/2 top-[44%] z-50"
+          className="pointer-events-none fixed left-1/2 top-[13%] z-50"
         >
           <div
-            className={`ronda-banner-anim relative px-7 py-2.5 rounded-2xl border-2 shadow-[0_14px_50px_rgba(0,0,0,0.65)] text-center bg-gradient-to-r whitespace-nowrap ${CALLOUT_STYLES[activeBanner.kind]}`}
+            className={`ronda-banner-anim relative px-3.5 py-1.5 rounded-full border shadow-[0_6px_24px_rgba(0,0,0,0.45)] backdrop-blur-sm text-center bg-gradient-to-r whitespace-nowrap ${CALLOUT_STYLES[activeBanner.kind]}`}
           >
-            <p className="font-display text-4xl sm:text-5xl font-black tracking-wide leading-none">
+            <p className="font-display text-xl sm:text-2xl font-black tracking-wide leading-none">
               {activeBanner.title}
             </p>
-            <p className="mt-0.5 text-xs font-bold opacity-95">
+            <p className="mt-0.5 text-[10px] font-bold opacity-90">
               {activeBanner.subtitle}
             </p>
           </div>
