@@ -417,13 +417,18 @@ export function computeAimAssist(
   enemies: ClashTargetPlayer[],
   coneRad: number,
   blend: number,
-  maxDist: number
+  maxDist: number,
+  /** 0 = chest lock; 1 = climbed to head height (Free Fire drag-up while firing). */
+  riseT = 0
 ): { yaw: number; pitch: number; targetId: string | null } {
   const fwd = directionFromYawPitch(camYaw, camPitch);
   let best: { id: string; angle: number; yaw: number; pitch: number } | null = null;
   for (const t of enemies) {
     if (!t.alive) continue;
-    const aimY = t.y + (t.crouching ? 0.68 : 1.02);
+    const chestY = t.y + (t.crouching ? 0.68 : 1.02);
+    const headY = t.y + (t.crouching ? 1.12 : 1.5);
+    const rr = Math.max(0, Math.min(1, riseT));
+    const aimY = chestY + (headY - chestY) * rr;
     const dx = t.x - eye.x;
     const dy = aimY - eye.y;
     const dz = t.z - eye.z;

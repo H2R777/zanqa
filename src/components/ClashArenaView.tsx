@@ -361,6 +361,10 @@ export function ClashArenaView({
   const iceWallsRef = useRef<IceWallBlock[]>([]);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const iceMeshesRef = useRef(new Map<string, THREE.Mesh>());
+  const remoteShootUntilRef = useRef(new Map<string, number>());
+  const remoteDeathAtRef = useRef(new Map<string, number>());
+  const assistLockIdRef = useRef<string | null>(null);
+  const assistRiseRef = useRef(0);
   const placeIceWallRef = useRef<((id: string, ownerId: string, x: number, y: number, z: number, yaw: number) => void) | null>(null);
   const squadRef = useRef(squad);
   squadRef.current = squad;
@@ -485,6 +489,7 @@ export function ClashArenaView({
         if (first) seenShotIdsRef.current.delete(first);
       }
       if (evt.shooterId === squadRef.current.memberId) return;
+      remoteShootUntilRef.current.set(evt.shooterId, performance.now() + 140);
       const wDef = getWeaponById(evt.weapon);
       spawnTracerRef.current?.(
         evt.originX,
@@ -1024,6 +1029,12 @@ export function ClashArenaView({
         }
 
         // Infinite-ammo rapid fire (hold left-click / Fire button, or quick single tap)
+        // Aim-assist climb (chest -> head) decays when not firing
+        if (!heldRef.current.fire && !edgesRef.current.firePressed) {
+          assistRiseRef.current = Math.max(0, assistRiseRef.current - dt * 2.2);
+          assistLockIdRef.current = null;
+        }
+
         const wantsFire = heldRef.current.fire || edgesRef.current.firePressed;
         if (p.alive && wantsFire && p.fireCooldown <= 0 && p.knockdownTimer <= 0) {
           edgesRef.current.firePressed = false;
@@ -1055,23 +1066,53 @@ export function ClashArenaView({
           let shotYaw = camYawRef.current;
           let shotPitch = camPitchRef.current;
           const assistParams = getAimAssistParams(aimLevelRef.current, p.ads);
+          let assistAdj: ReturnType<typeof computeAimAssist> | null = null;
           if (assistParams) {
             const enemies = targets.filter(
               (t) => t.id !== (sq.memberId ?? '') && (p.team === 'ffa' || t.team === 'ffa' || t.team !== p.team)
             );
-            const adj = computeAimAssist(
-              getEyePosition(p),
+            const eyePos = getEyePosition(p);
+            const probe = computeAimAssist(
+              eyePos,
               shotYaw,
               shotPitch,
               enemies,
               assistParams.coneRad,
               assistParams.blend,
-              wDef.range
+              wDef.range,
+              assistRiseRef.current
             );
-            shotYaw = adj.yaw;
-            shotPitch = adj.pitch;
+            if (probe.targetId && probe.targetId !== assistLockIdRef.current) {
+              // New lock: start at the chest and climb only while firing on them
+              assistLockIdRef.current = probe.targetId;
+              assistRiseRef.current = 0;
+              assistAdj = computeAimAssist(
+                eyePos,
+                shotYaw,
+                shotPitch,
+                enemies,
+                assistParams.coneRad,
+                assistParams.blend,
+                wDef.range,
+                0
+              );
+            } else {
+              assistLockIdRef.current = probe.targetId;
+              assistAdj = probe;
+            }
+            shotYaw = assistAdj.yaw;
+            shotPitch = assistAdj.pitch;
           }
           const shot = resolveClashShot(p, arenaMap, targets, shotYaw, shotPitch, 0, iceWallsRef.current);
+
+          // Free Fire drag-up: holding fire on the locked enemy climbs the
+          // aim chest -> head, and the camera follows the climb up.
+          if (assistAdj?.targetId) {
+            if (heldRef.current.fire) {
+              assistRiseRef.current = Math.min(1, assistRiseRef.current + wDef.fireIntervalSec / 0.3);
+              camPitchRef.current += (assistAdj.pitch - camPitchRef.current) * 0.3;
+            }
+          }
 
           // Spawn visual tracer from gun muzzle world position to exact impact point
           const muzzleWorld = new THREE.Vector3(shot.originX, shot.originY, shot.originZ);
@@ -1129,6 +1170,7 @@ export function ClashArenaView({
           facing: Math.sin(p.yaw) >= 0 ? 1 : -1,
           yaw: p.yaw,
           animState: p.animState,
+          shootTimer: p.shootAnimTimer,
           pushTimer: p.pushTimer,
           knockdownTimer: p.knockdownTimer,
           getupTimer: p.getupTimer,
@@ -1192,7 +1234,13 @@ export function ClashArenaView({
           entry.weaponId = wantedWeapon;
         }
 
-        entry.rig.group.visible = pkt.alive !== false;
+        const isAliveNow = pkt.alive !== false;
+        if (!isAliveNow && !remoteDeathAtRef.current.has(id)) remoteDeathAtRef.current.set(id, elapsed);
+        if (isAliveNow) remoteDeathAtRef.current.delete(id);
+        const deathAt = remoteDeathAtRef.current.get(id);
+        const showCorpse = !isAliveNow && deathAt !== undefined && elapsed - deathAt < 1.1;
+        entry.rig.group.visible = isAliveNow || showCorpse;
+        const shootLeft = Math.max(0, ((remoteShootUntilRef.current.get(id) ?? 0) - performance.now()) / 1000);
         entry.rig.group.position.set(interp.x, interp.y, interp.z);
         animateRunnerRig(
           entry.rig,
@@ -1203,7 +1251,8 @@ export function ClashArenaView({
             onGround: interp.onGround,
             facing: Math.sin(interp.yaw) >= 0 ? 1 : -1,
             yaw: interp.yaw,
-            animState: pkt.crouching ? 'crouch' : interp.animState,
+            animState: showCorpse ? 'knockdown' : shootLeft > 0 ? 'shoot' : pkt.crouching ? 'crouch' : interp.animState,
+            shootTimer: shootLeft,
             pushTimer: interp.pushAnimTimer,
             knockdownTimer: interp.knockdownTimer,
             getupTimer: interp.getupTimer,

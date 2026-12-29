@@ -338,4 +338,17 @@ describe('Clash Shoot Arena', () => {
     const dead = computeAimAssist(eye, 0, 0, [{ ...enemy, alive: false }], (8 * Math.PI) / 180, 0.55, 100);
     assert.equal(dead.targetId, null);
   });
+
+  it('aim assist riseT climbs from chest to head while firing', () => {
+    const eye = { x: 0, y: 1.46, z: 0 };
+    const enemy = { id: 'e', x: 0, y: 0, z: 10, alive: true, crouching: false, team: 'B' as const };
+    const cone = (10 * Math.PI) / 180;
+    const chest = computeAimAssist(eye, 0, 0, [enemy], cone, 1, 100, 0);
+    const head = computeAimAssist(eye, 0, 0, [enemy], cone, 1, 100, 1);
+    assert.equal(chest.targetId, 'e');
+    assert.equal(head.targetId, 'e');
+    // Positive pitch = looking down; chest (below eye) > head (above chest)
+    assert.ok(chest.pitch > 0.02, `chest pitch=${chest.pitch}`);
+    assert.ok(head.pitch < chest.pitch, `head pitch=${head.pitch} should aim higher than chest=${chest.pitch}`);
+  });
 });

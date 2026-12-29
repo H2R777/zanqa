@@ -163,6 +163,8 @@ export interface RunnerAnimInput {
   /** Full 360° world yaw in radians (0 = +Z, Math.PI/2 = +X). Overrides facing when provided. */
   yaw?: number;
   animState?: PlayerAnimState;
+  /** Seconds remaining in the shoot animation window (drives weapon recoil punch). */
+  shootTimer?: number;
   pushTimer?: number;
   knockdownTimer?: number;
   getupTimer?: number;
@@ -984,13 +986,17 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
 
   // Override arm stance into Free Fire rifle-aim pose when holding a weapon
   if (rig.hasWeapon && !isKnocked && !isGetup && !isPushing && !a.heroPose) {
-    const kick = isShooting ? 0.11 + Math.sin(a.time * 60) * 0.04 : 0;
+    // Free-Fire-style recoil punch: sharp kick out-and-back on every shot
+    const st = a.shootTimer ?? 0;
+    const phase = st > 0 ? Math.max(0, Math.min(1, 1 - st / 0.14)) : 0;
+    const recoil = phase > 0 ? Math.sin(phase * Math.PI) : isShooting ? 0.25 : 0;
+    const kick = recoil * 0.13;
     shR = 1.38 + kick;
-    elR = 0.24;
+    elR = 0.24 - recoil * 0.06;
     shL = 1.16 + kick * 0.5;
     elL = 0.72;
-    rig.weaponPivot.position.set(0.32 - kick * 0.18, 0.37, 0.29);
-    rig.weaponPivot.rotation.z = kick * 0.4;
+    rig.weaponPivot.position.set(0.32 - recoil * 0.085, 0.37 + recoil * 0.035, 0.29);
+    rig.weaponPivot.rotation.z = recoil * 0.16;
   } else {
     rig.weaponPivot.rotation.z = 0;
   }
