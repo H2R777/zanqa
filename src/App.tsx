@@ -151,7 +151,15 @@ export default function App() {
     authReady: squad.authReady,
     user: squad.user,
   });
-  const friendsState = useFriends(partyAccount.account.signedIn ? partyAccount.account.uid : null);
+  const friendsState = useFriends(
+    partyAccount.account.signedIn ? partyAccount.account.uid : null,
+    {
+      myName: partyAccount.account.displayName,
+      myAccountId: partyAccount.account.accountId,
+      getPartyId: () => partyAccount.party?.id ?? '',
+      createParty: partyAccount.createParty,
+    }
+  );
 
   const [selectedCharacter, setSelectedCharacter] = useState<CharacterId>(() =>
     defaultCharacterForGender(partyAccount.account.gender)

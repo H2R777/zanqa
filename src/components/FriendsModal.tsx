@@ -196,7 +196,7 @@ export function FriendsModal({
               {friends.listError && (
                 <p className="text-[11px] text-rose-300/90">{friends.listError}</p>
               )}
-              {friends.rulesMissing && (
+              {friends.rulesMissing && !friends.inviteWorking && (
                 <div className="rounded-xl bg-amber-400/10 border border-amber-400/40 px-3.5 py-3 space-y-2">
                   <p className="text-xs font-bold text-amber-200">
                     One-time setup needed (about 1 minute):
@@ -248,7 +248,7 @@ export function FriendsModal({
                       <button
                         type="button"
                         disabled={friends.busy}
-                        onClick={() => void friends.acceptFriend(f.id)}
+                        onClick={() => void friends.acceptFriendship(f)}
                         aria-label={`Accept ${f.otherName}`}
                         className="w-8 h-8 rounded-lg bg-emerald-500 text-[#052e16] flex items-center justify-center hover:brightness-110 disabled:opacity-40"
                       >
@@ -257,7 +257,7 @@ export function FriendsModal({
                       <button
                         type="button"
                         disabled={friends.busy}
-                        onClick={() => void friends.removeFriendship(f.id)}
+                        onClick={() => void friends.removeFriendship(f)}
                         aria-label={`Decline ${f.otherName}`}
                         className="w-8 h-8 rounded-lg bg-white/10 text-white/80 flex items-center justify-center hover:bg-white/20 disabled:opacity-40"
                       >
@@ -281,7 +281,7 @@ export function FriendsModal({
                     <button
                       type="button"
                       disabled={friends.busy}
-                      onClick={() => void friends.removeFriendship(f.id)}
+                      onClick={() => void friends.removeFriendship(f)}
                       aria-label={`Cancel request to ${f.otherName}`}
                       className="h-8 px-2.5 rounded-lg bg-white/10 text-white/75 text-[11px] font-bold flex items-center justify-center hover:bg-white/20 disabled:opacity-40"
                     >
@@ -324,7 +324,7 @@ export function FriendsModal({
                       <button
                         type="button"
                         disabled={friends.busy}
-                        onClick={() => void friends.removeFriendship(f.id)}
+                        onClick={() => void friends.removeFriendship(f)}
                         aria-label={`Remove ${f.otherName}`}
                         className="w-8 h-8 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 flex items-center justify-center disabled:opacity-40"
                       >
