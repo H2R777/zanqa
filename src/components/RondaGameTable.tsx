@@ -136,6 +136,11 @@ export function RondaGameTable({
     })
   );
   const [activeBanner, setActiveBanner] = useState<RondaCallout | null>(null);
+  const [captureGhost, setCaptureGhost] = useState<{
+    key: string;
+    cards: RondaGameState['table'];
+    dirClass: string;
+  } | null>(null);
   const [shaking, setShaking] = useState(false);
   const [burstKey, setBurstKey] = useState(0);
   const [preload, setPreload] = useState<CardPreloadProgress>(() => getCardPreloadSnapshot());
@@ -301,6 +306,32 @@ export function RondaGameTable({
     syncActive,
     localSeatIndex,
   ]);
+
+  // Captured cards ("تهزات"): show them flying toward the capturer's seat
+  // for ~1s so everyone sees exactly WHICH cards were picked up.
+  useEffect(() => {
+    const lp = game.lastPlay;
+    if (!lp || lp.captured.length === 0 || game.phase !== 'playing') return;
+    const idx = game.players.findIndex((pl) => pl.id === lp.playerId);
+    const off =
+      idx >= 0 ? (idx - localSeatIndex + game.players.length) % game.players.length : 0;
+    const dirClass =
+      off === 0
+        ? 'ronda-card-taken-bottom'
+        : game.players.length <= 2
+          ? 'ronda-card-taken-top'
+          : off === 1
+            ? 'ronda-card-taken-left'
+            : off === 2
+              ? 'ronda-card-taken-top'
+              : 'ronda-card-taken-right';
+    const key = `${lp.card.id}-${Date.now()}`;
+    setCaptureGhost({ key, cards: lp.captured, dirClass });
+    const t = setTimeout(() => {
+      setCaptureGhost((cur) => (cur?.key === key ? null : cur));
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [game.lastPlay, game.phase, localSeatIndex]);
 
   // Report match completion rewards once
   useEffect(() => {
@@ -722,8 +753,24 @@ export function RondaGameTable({
           <div className="flex-1 flex flex-col items-center justify-center gap-2 min-w-0">
             <div
               data-testid="ronda-table-zone"
-              className="flex flex-wrap items-center justify-center gap-2 sm:gap-3 min-h-[120px] sm:min-h-[140px] px-4 py-3 rounded-2xl border border-[#fde68a]/15 bg-black/18"
+              className="relative overflow-hidden flex flex-wrap items-center justify-center gap-2 sm:gap-3 min-h-[120px] sm:min-h-[140px] px-4 py-3 rounded-2xl border border-[#fde68a]/15 bg-black/18"
             >
+              {captureGhost && (
+                <div
+                  key={captureGhost.key}
+                  className="absolute inset-0 flex items-center justify-center gap-2 pointer-events-none"
+                >
+                  {captureGhost.cards.map((c, i) => (
+                    <span
+                      key={c.id}
+                      className={captureGhost.dirClass}
+                      style={{ animationDelay: `${i * 110}ms` }}
+                    >
+                      <RondaCard card={c} size="sm" />
+                    </span>
+                  ))}
+                </div>
+              )}
               {game.table.length === 0 ? (
                 <p className="text-xs sm:text-sm font-display font-bold tracking-wider uppercase text-[#fde68a]/65">
                   Table Cleared — Ready!
@@ -738,7 +785,7 @@ export function RondaGameTable({
                       size="md"
                       className={
                         isNewest
-                          ? `${lastPlayEntryClass} ring-2 ring-amber-300 shadow-[0_0_20px_rgba(251,191,36,0.55)]`
+                          ? `${lastPlayEntryClass} ring-[3px] ring-amber-300 shadow-[0_0_26px_rgba(251,191,36,0.65)]`
                           : ''
                       }
                       highlightEste={game.esteRank === c.rank}

@@ -185,48 +185,84 @@ html:-webkit-full-screen #root {
    player who played it and lands on the table with a visible settle, so
    everyone can tell exactly which card was just played. */
 @keyframes ronda-card-place-bottom {
-  0% { opacity: 0; transform: translate3d(0, 56px, 0) scale(1.35) rotate(-6deg); }
-  55% { opacity: 1; transform: translate3d(0, -4px, 0) scale(0.96) rotate(1.6deg); }
-  78% { transform: translate3d(0, 2px, 0) scale(1.02) rotate(-0.6deg); }
-  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+  0% { opacity: 0; transform: translate3d(0, 68px, 0) scale(1.5) rotate(-6deg); }
+  45% { opacity: 1; transform: translate3d(0, -4px, 0) scale(0.96) rotate(1.6deg); }
+  70% { transform: translate3d(0, 2px, 0) scale(1.02) rotate(-0.6deg); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1.07) rotate(0deg); }
 }
 @keyframes ronda-card-place-top {
-  0% { opacity: 0; transform: translate3d(0, -56px, 0) scale(1.35) rotate(6deg); }
-  55% { opacity: 1; transform: translate3d(0, 4px, 0) scale(0.96) rotate(-1.6deg); }
-  78% { transform: translate3d(0, -2px, 0) scale(1.02) rotate(0.6deg); }
-  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+  0% { opacity: 0; transform: translate3d(0, -68px, 0) scale(1.5) rotate(6deg); }
+  45% { opacity: 1; transform: translate3d(0, 4px, 0) scale(0.96) rotate(-1.6deg); }
+  70% { transform: translate3d(0, -2px, 0) scale(1.02) rotate(0.6deg); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1.07) rotate(0deg); }
 }
 @keyframes ronda-card-place-left {
-  0% { opacity: 0; transform: translate3d(-60px, 0, 0) scale(1.35) rotate(-6deg); }
-  55% { opacity: 1; transform: translate3d(4px, 0, 0) scale(0.96) rotate(1.6deg); }
-  78% { transform: translate3d(-2px, 0, 0) scale(1.02) rotate(-0.6deg); }
-  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+  0% { opacity: 0; transform: translate3d(-74px, 0, 0) scale(1.5) rotate(-6deg); }
+  45% { opacity: 1; transform: translate3d(4px, 0, 0) scale(0.96) rotate(1.6deg); }
+  70% { transform: translate3d(-2px, 0, 0) scale(1.02) rotate(-0.6deg); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1.07) rotate(0deg); }
 }
 @keyframes ronda-card-place-right {
-  0% { opacity: 0; transform: translate3d(60px, 0, 0) scale(1.35) rotate(6deg); }
-  55% { opacity: 1; transform: translate3d(-4px, 0, 0) scale(0.96) rotate(-1.6deg); }
-  78% { transform: translate3d(2px, 0, 0) scale(1.02) rotate(0.6deg); }
-  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
+  0% { opacity: 0; transform: translate3d(74px, 0, 0) scale(1.5) rotate(6deg); }
+  45% { opacity: 1; transform: translate3d(-4px, 0, 0) scale(0.96) rotate(-1.6deg); }
+  70% { transform: translate3d(2px, 0, 0) scale(1.02) rotate(0.6deg); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1.07) rotate(0deg); }
 }
 .ronda-card-place-bottom {
-  animation: ronda-card-place-bottom 640ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: ronda-card-place-bottom 1150ms cubic-bezier(0.16, 1, 0.3, 1) both;
   filter: drop-shadow(0 16px 20px rgba(0, 0, 0, 0.45));
   will-change: transform, opacity;
 }
 .ronda-card-place-top {
-  animation: ronda-card-place-top 640ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: ronda-card-place-top 1150ms cubic-bezier(0.16, 1, 0.3, 1) both;
   filter: drop-shadow(0 16px 20px rgba(0, 0, 0, 0.45));
   will-change: transform, opacity;
 }
 .ronda-card-place-left {
-  animation: ronda-card-place-left 640ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: ronda-card-place-left 1150ms cubic-bezier(0.16, 1, 0.3, 1) both;
   filter: drop-shadow(0 16px 20px rgba(0, 0, 0, 0.45));
   will-change: transform, opacity;
 }
 .ronda-card-place-right {
-  animation: ronda-card-place-right 640ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: ronda-card-place-right 1150ms cubic-bezier(0.16, 1, 0.3, 1) both;
   filter: drop-shadow(0 16px 20px rgba(0, 0, 0, 0.45));
   will-change: transform, opacity;
+}
+
+
+/* Captured cards picked up from the table: fly toward the capturer's seat
+   while shrinking/fading, so everyone sees WHICH cards were taken. */
+@keyframes ronda-card-taken-bottom {
+  0% { opacity: 1; transform: translate3d(0, 0, 0) scale(1.07) rotate(0deg); }
+  100% { opacity: 0; transform: translate3d(0, 112px, 0) scale(0.5) rotate(7deg); }
+}
+@keyframes ronda-card-taken-top {
+  0% { opacity: 1; transform: translate3d(0, 0, 0) scale(1.07) rotate(0deg); }
+  100% { opacity: 0; transform: translate3d(0, -112px, 0) scale(0.5) rotate(-7deg); }
+}
+@keyframes ronda-card-taken-left {
+  0% { opacity: 1; transform: translate3d(0, 0, 0) scale(1.07) rotate(0deg); }
+  100% { opacity: 0; transform: translate3d(-124px, 0, 0) scale(0.5) rotate(-9deg); }
+}
+@keyframes ronda-card-taken-right {
+  0% { opacity: 1; transform: translate3d(0, 0, 0) scale(1.07) rotate(0deg); }
+  100% { opacity: 0; transform: translate3d(124px, 0, 0) scale(0.5) rotate(9deg); }
+}
+.ronda-card-taken-bottom {
+  animation: ronda-card-taken-bottom 1050ms cubic-bezier(0.45, 0, 0.7, 0.4) both;
+  filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.4));
+}
+.ronda-card-taken-top {
+  animation: ronda-card-taken-top 1050ms cubic-bezier(0.45, 0, 0.7, 0.4) both;
+  filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.4));
+}
+.ronda-card-taken-left {
+  animation: ronda-card-taken-left 1050ms cubic-bezier(0.45, 0, 0.7, 0.4) both;
+  filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.4));
+}
+.ronda-card-taken-right {
+  animation: ronda-card-taken-right 1050ms cubic-bezier(0.45, 0, 0.7, 0.4) both;
+  filter: drop-shadow(0 10px 14px rgba(0, 0, 0, 0.4));
 }
 
 .ronda-banner-anim {
