@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Bot,
   Check,
@@ -22,6 +22,13 @@ import {
   fillRondaRoomWithBots,
   getMaxPlayersForRondaMode,
 } from '../game/rondaRoomStore';
+import {
+  rondaSync,
+  type RondaLaunchPayload,
+  type RondaSyncPeer,
+  type RondaSyncSeat,
+} from '../game/rondaSync';
+import { randomSeed } from '../lib/supabase';
 
 interface RondaRoomHubProps {
   open: boolean;
@@ -76,6 +83,81 @@ export function RondaRoomHub({
       setTab('browse');
     }
   }, [open, initialRoom]);
+
+  // --- Supabase Presence sync: real friends in the same room replace fake seats ---
+  const [syncPeers, setSyncPeers] = useState<RondaSyncPeer[]>([]);
+  const activeRoomRef = useRef<RondaRoom | null>(null);
+  useEffect(() => {
+    activeRoomRef.current = activeRoom;
+  }, [activeRoom]);
+
+  function startSyncedRoom(room: RondaRoom, launch: RondaLaunchPayload) {
+    const mode = (
+      ['1v1', '2v2', '4v4', 'quick'].includes(launch.mode) ? launch.mode : room.mode
+    ) as RondaMatchMode;
+    const players = launch.seats.map((seat, i) => ({
+      id: seat.id,
+      name: seat.name,
+      isHost: i === 0,
+      isBot: seat.isBot,
+      ready: true,
+      team: (i % 2 === 0 ? 0 : 1) as 0 | 1,
+      level: 80,
+    }));
+    const synced: RondaRoom = {
+      ...room,
+      mode,
+      targetScore: launch.targetScore || room.targetScore,
+      players,
+      syncSeed: launch.seed,
+      syncSeats: launch.seats,
+    };
+    setActiveRoom(synced);
+    onRoomChange(synced);
+    onStartMatch(synced);
+  }
+
+  function buildSyncSeats(room: RondaRoom, peers: RondaSyncPeer[]): RondaSyncSeat[] {
+    const seats: RondaSyncSeat[] = peers.map((p) => ({
+      id: p.id,
+      name: p.id === rondaSync.peerId ? playerName : p.name,
+      isBot: false,
+    }));
+    const botNames = ['Amine', 'Salma', 'Mehdi', 'Kenza', 'Hamza', 'Lina', 'Yassine', 'Nadia'];
+    let bi = 0;
+    while (seats.length < room.maxPlayers && bi < botNames.length) {
+      const name = botNames[bi];
+      bi += 1;
+      if (!seats.some((s) => s.name === name)) seats.push({ id: `bot-${name}`, name, isBot: true });
+    }
+    return seats.slice(0, room.maxPlayers);
+  }
+
+  const activeRoomCode = activeRoom?.code ?? null;
+  useEffect(() => {
+    if (!open || !activeRoomCode) return;
+    void rondaSync.connect(activeRoomCode, playerName);
+    const unsubPeers = rondaSync.onPeers(setSyncPeers);
+    const unsubLaunch = rondaSync.onLaunch((launch) => {
+      const room = activeRoomRef.current;
+      if (room) startSyncedRoom(room, launch);
+    });
+    const unsubMsg = rondaSync.onMessage((msg) => {
+      if (msg.type !== 'chat' || !msg.message || typeof msg.message !== 'object') return;
+      const m = msg.message as RondaRoom['messages'][number];
+      setActiveRoom((prev) => {
+        if (!prev) return prev;
+        const next = { ...prev, messages: [...prev.messages, m].slice(-30) };
+        onRoomChange(next);
+        return next;
+      });
+    });
+    return () => {
+      unsubPeers();
+      unsubLaunch();
+      unsubMsg();
+    };
+  }, [open, activeRoomCode, playerName, onRoomChange]);
 
   if (!open) return null;
 
@@ -151,7 +233,9 @@ export function RondaRoomHub({
       }),
       code: normalized,
     };
-    commitRoom(addBotToRondaRoom(fallback));
+    // No bot yet: Supabase Presence shows the real friends who join this code.
+    // Bots only fill empty seats when the host launches the match.
+    commitRoom(fallback);
     setJoinError(null);
     setTab('lobby');
   };
@@ -165,14 +249,18 @@ export function RondaRoomHub({
 
   const handleSendChat = () => {
     if (!activeRoom || !chatText.trim()) return;
+    const message = {
+      id: `c-${Date.now()}`,
+      sender: playerName,
+      text: chatText.trim().slice(0, 120),
+      ts: Date.now(),
+    };
     const updated: RondaRoom = {
       ...activeRoom,
-      messages: [
-        ...activeRoom.messages,
-        { id: `c-${Date.now()}`, sender: playerName, text: chatText.trim().slice(0, 120), ts: Date.now() },
-      ].slice(-30),
+      messages: [...activeRoom.messages, message].slice(-30),
     };
     commitRoom(updated);
+    rondaSync.send('chat', { message });
     setChatText('');
   };
 
@@ -201,10 +289,46 @@ export function RondaRoomHub({
 
   const handleLaunchFromLobby = () => {
     if (!activeRoom) return;
+    // Synced multiplayer: only the host (earliest presence) launches, and the
+    // launch carries a shared seed + seat list so every client deals the
+    // same deck and sees the same game at the same moment.
+    if (rondaSync.isConnected && syncPeers.length > 1) {
+      if (syncPeers[0]?.id !== rondaSync.peerId) {
+        setJoinError('Only the room host can start — waiting for host to start…');
+        return;
+      }
+      const launch: RondaLaunchPayload = {
+        seed: randomSeed(),
+        seats: buildSyncSeats(activeRoom, syncPeers),
+        mode: activeRoom.mode,
+        targetScore: activeRoom.targetScore,
+      };
+      rondaSync.send('launch', { ...launch });
+      rondaSync.lastLaunch = { ...launch, from: rondaSync.peerId };
+      startSyncedRoom(activeRoom, launch);
+      return;
+    }
     const filled = fillRondaRoomWithBots(activeRoom);
     commitRoom(filled);
     onStartMatch(filled);
   };
+
+  const displayPlayers = !activeRoom
+    ? []
+    : syncPeers.length > 0
+      ? [
+          ...syncPeers.map((p, i) => ({
+            id: p.id,
+            name: p.id === rondaSync.peerId ? playerName : p.name,
+            isHost: i === 0,
+            isBot: false,
+            ready: true,
+            team: (i % 2 === 0 ? 0 : 1) as 0 | 1,
+            level: playerLevel,
+          })),
+          ...activeRoom.players.filter((p) => p.isBot),
+        ].slice(0, activeRoom.maxPlayers)
+      : activeRoom.players;
 
   return (
     <div
@@ -214,7 +338,7 @@ export function RondaRoomHub({
       data-testid="ronda-room-modal"
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#060913]/82 backdrop-blur-sm p-3 sm:p-5"
     >
-      <div className="w-full max-w-3xl max-h-[92dvh] flex flex-col rounded-2xl bg-[#10182b] border border-[#f97316]/40 shadow-[0_24px_80px_rgba(0,0,0,0.75)] overflow-hidden text-[var(--color-sand-cream)]">
+      <div className="w-full max-w-2xl max-h-[88dvh] flex flex-col rounded-2xl bg-[#10182b] border border-[#f97316]/40 shadow-[0_24px_80px_rgba(0,0,0,0.75)] overflow-hidden text-[var(--color-sand-cream)]">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 px-5 py-3.5 bg-[#0a1020] border-b border-white/10">
           <div className="flex items-center gap-3 min-w-0">
@@ -480,6 +604,9 @@ export function RondaRoomHub({
                     <p className="text-[11px] text-[var(--color-sand-muted)] font-mono-tabular mt-0.5">
                       {activeRoom.mode.toUpperCase()} · {activeRoom.targetScore} pts ·{' '}
                       {activeRoom.isPublic ? 'Public' : 'Private'}
+                      {syncPeers.length > 1
+                        ? ` · ${syncPeers.length} players connected`
+                        : ' · Share the code — waiting for friends…'}
                     </p>
                   </div>
                   <button
@@ -494,7 +621,7 @@ export function RondaRoomHub({
 
                 <div className="grid grid-cols-2 gap-2.5">
                   {Array.from({ length: activeRoom.maxPlayers }, (_, idx) => {
-                    const seat = activeRoom.players[idx];
+                    const seat = displayPlayers[idx];
                     if (!seat) {
                       return (
                         <button
@@ -557,11 +684,14 @@ export function RondaRoomHub({
                   <button
                     type="button"
                     data-testid="ronda-start-game-btn"
+                    disabled={syncPeers.length > 1 && syncPeers[0]?.id !== rondaSync.peerId}
                     onClick={handleLaunchFromLobby}
-                    className="flex-1 py-2.5 px-5 rounded-xl bg-gradient-to-r from-[#f97316] to-[#dc2626] hover:from-[#fb923c] hover:to-[#ef4444] text-white font-display text-xl font-black tracking-wide inline-flex items-center justify-center gap-2 shadow-lg border border-[#fde68a]/40"
+                    className="flex-1 py-2.5 px-5 rounded-xl bg-gradient-to-r from-[#f97316] to-[#dc2626] hover:from-[#fb923c] hover:to-[#ef4444] text-white font-display text-xl font-black tracking-wide inline-flex items-center justify-center gap-2 shadow-lg border border-[#fde68a]/40 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Play className="w-4 h-4 fill-current" />
-                    Start RONDA Game
+                    {syncPeers.length > 1 && syncPeers[0]?.id !== rondaSync.peerId
+                      ? 'Waiting for host…'
+                      : 'Start RONDA Game'}
                   </button>
                 </div>
               </div>

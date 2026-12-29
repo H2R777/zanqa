@@ -35,7 +35,7 @@ export function LevelSelectModal({
       aria-label="Select parkour level"
       className="fixed inset-0 z-[70] flex items-center justify-center bg-black/82 p-4 overflow-y-auto"
     >
-      <div className="w-full max-w-4xl rounded-2xl bg-[var(--color-dusk-surface)] border border-[var(--color-dusk-line-strong)] p-5 md:p-7 shadow-2xl my-auto">
+      <div className="w-full max-w-2xl max-h-[88dvh] overflow-y-auto rounded-2xl bg-[var(--color-dusk-surface)] border border-[var(--color-dusk-line-strong)] p-4 sm:p-5 shadow-2xl my-auto">
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="font-display text-3xl font-extrabold text-[var(--color-sand-cream)]">

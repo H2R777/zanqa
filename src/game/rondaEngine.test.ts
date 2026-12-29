@@ -125,4 +125,39 @@ describe('Moroccan Ronda Engine', () => {
     };
     assert.equal(chooseBotCardId(botState), 'copas-7');
   });
+
+  it('shared seats + seeded rng deal identical games on every client', () => {
+    const makeRng = (seed: number) => {
+      let a = seed | 0;
+      return () => {
+        a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    };
+    const seats = [
+      { id: 'peer-host', name: 'Host', isBot: false },
+      { id: 'peer-guest', name: 'Guest', isBot: false },
+    ];
+    const deal = (localName: string) =>
+      createNewRondaGame({ mode: '1v1', localName, seats, rng: makeRng(4242) });
+    const hostView = deal('Host');
+    const guestView = deal('Guest');
+    // Absolute seats are identical regardless of who is local.
+    assert.deepEqual(
+      hostView.players.map((p) => [p.id, p.name, p.team, p.isBot]),
+      guestView.players.map((p) => [p.id, p.name, p.team, p.isBot])
+    );
+    // Same seed -> same table and same hands everywhere.
+    assert.deepEqual(
+      hostView.table.map((c) => c.id),
+      guestView.table.map((c) => c.id)
+    );
+    assert.deepEqual(
+      hostView.players.map((p) => p.hand.map((c) => c.id)),
+      guestView.players.map((p) => p.hand.map((c) => c.id))
+    );
+    assert.equal(hostView.currentTurnIndex, guestView.currentTurnIndex);
+  });
 });

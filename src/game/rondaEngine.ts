@@ -287,11 +287,32 @@ export function findCapturedCards(played: RondaCardData, table: RondaCardData[])
   return captured;
 }
 
+export interface RondaSeatInit {
+  id?: string;
+  name: string;
+  isBot: boolean;
+}
+
 export function createRondaPlayers(
   mode: RondaMatchMode,
   localName: string,
-  opponents?: string[]
+  opponents?: string[],
+  seats?: RondaSeatInit[]
 ): RondaPlayer[] {
+  // Multiplayer: absolute room seats (seat 0 = host, then join order). Every
+  // client builds the SAME player list from the shared seat list, so hands,
+  // teams and turn order line up across devices. Team alternates by seat.
+  if (seats && seats.length >= 2) {
+    return seats.map((seat, idx) => ({
+      id: seat.id || `p${idx}`,
+      name: seat.name || `Player ${idx + 1}`,
+      team: (idx % 2 === 0 ? 0 : 1) as 0 | 1,
+      isBot: seat.isBot,
+      hand: [],
+      captured: [],
+      declaration: null,
+    }));
+  }
   const names =
     opponents && opponents.length > 0
       ? opponents
@@ -395,10 +416,11 @@ export function createNewRondaGame(opts: {
   difficulty?: RondaDifficulty;
   localName?: string;
   opponents?: string[];
+  seats?: RondaSeatInit[];
   rng?: () => number;
 }): RondaGameState {
   const target = opts.targetScore ?? (opts.mode === 'quick' ? 15 : 21);
-  const players = createRondaPlayers(opts.mode, opts.localName || 'You', opts.opponents);
+  const players = createRondaPlayers(opts.mode, opts.localName || 'You', opts.opponents, opts.seats);
   return startRondaRound(
     {
       mode: opts.mode,

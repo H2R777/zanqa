@@ -72,7 +72,7 @@ export function AccountModal({
       aria-label="Player account"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
     >
-      <div className="w-full max-w-md rounded-2xl bg-[#10182b] border border-white/15 p-5 shadow-2xl space-y-4">
+      <div className="w-full max-w-sm max-h-[88dvh] overflow-y-auto rounded-2xl bg-[#10182b] border border-white/15 p-4 sm:p-5 shadow-2xl space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center text-[#fb923c]">

@@ -36,6 +36,8 @@ import { useFullscreen } from '../hooks/useFullscreen';
 import { type MicMonitorState } from '../hooks/useMicMonitor';
 import { type VoiceChatState } from '../hooks/useVoiceChat';
 import { type SquadConnectionState } from '../hooks/useSquadConnection';
+import { rondaSync, type RondaSyncSeat } from '../game/rondaSync';
+import { mulberry32, randomSeed } from '../lib/supabase';
 import { RondaCard } from './RondaCard';
 
 interface RondaGameTableProps {
@@ -50,6 +52,10 @@ interface RondaGameTableProps {
   mic?: MicMonitorState;
   voice?: VoiceChatState;
   squad?: SquadConnectionState;
+  /** Supabase-synced multiplayer: shared room code, deck seed and absolute seats. */
+  syncSeed?: number | null;
+  syncSeats?: RondaSyncSeat[] | null;
+  syncCode?: string | null;
   onFinishMatch: (result: {
     won: boolean;
     entryFee: number;
@@ -88,13 +94,29 @@ export function RondaGameTable({
   mic,
   voice,
   squad,
+  syncSeed = null,
+  syncSeats = null,
+  syncCode = null,
   onFinishMatch,
   onExit,
 }: RondaGameTableProps) {
   const { isFullscreen, toggleFullscreen } = useFullscreen();
   const [muted, setMuted] = useState(zanqaAudio.muted);
+  const matchSeedRef = useRef<number | null>(syncSeed);
+  const syncActive = Boolean(syncCode && syncSeats && syncSeats.length >= 2 && syncSeed !== null);
+  const localSeatIndex = syncSeats?.length
+    ? Math.max(0, syncSeats.findIndex((s) => s.id === rondaSync.peerId))
+    : 0;
   const [game, setGame] = useState<RondaGameState>(() =>
-    createNewRondaGame({ mode, targetScore, difficulty, localName: playerName, opponents })
+    createNewRondaGame({
+      mode,
+      targetScore,
+      difficulty,
+      localName: playerName,
+      opponents,
+      seats: syncSeats ?? undefined,
+      rng: syncSeed !== null ? mulberry32(syncSeed) : undefined,
+    })
   );
   const [activeBanner, setActiveBanner] = useState<RondaCallout | null>(null);
   const [shaking, setShaking] = useState(false);
@@ -118,11 +140,16 @@ export function RondaGameTable({
   const loadPct = preload.total > 0 ? Math.round(((preload.loaded + preload.failed) / preload.total) * 100) : 100;
 
   const isTeamTable = game.mode === '2v2' || game.mode === '4v4';
-  const localPlayer = game.players[0];
-  const isMyTurn = assetsReady && game.phase === 'playing' && game.currentTurnIndex === 0;
-  const topBot = isTeamTable ? game.players[2] : game.players[1];
-  const leftBot = isTeamTable ? game.players[1] : null;
-  const rightBot = isTeamTable ? game.players[3] : null;
+  const localPlayer = game.players[localSeatIndex] ?? game.players[0];
+  const isMyTurn =
+    assetsReady && game.phase === 'playing' && game.currentTurnIndex === localSeatIndex;
+  // Seats relative to the local player (offset 1 = right, 2 = top, 3 = left in
+  // the original layout when local seat is 0) — works for any local seat.
+  const seatAtOffset = (offset: number) =>
+    game.players[(localSeatIndex + offset) % game.players.length];
+  const topBot = game.players.length <= 2 ? seatAtOffset(1) : seatAtOffset(2);
+  const leftBot = game.players.length > 2 ? seatAtOffset(1) : null;
+  const rightBot = game.players.length > 3 ? seatAtOffset(3) : null;
 
   // Trigger flashy callout banners, particle burst, screen shake & SFX on new events
   useEffect(() => {
@@ -152,9 +179,15 @@ export function RondaGameTable({
     if (!assetsReady || game.phase !== 'playing') return;
     const active = game.players[game.currentTurnIndex];
     if (!active || !active.isBot) return;
+    // In synced rooms only the host (seat 0) drives bots and broadcasts each
+    // bot play, so every client applies the exact same move exactly once.
+    if (syncActive && localSeatIndex !== 0) return;
     const t = setTimeout(() => {
       const cardId = chooseBotCardId(game);
       if (!cardId) return;
+      if (syncActive) {
+        rondaSync.send('play', { cardId, seatIndex: game.currentTurnIndex });
+      }
       setGame((prev) => {
         if (prev.phase !== 'playing' || !prev.players[prev.currentTurnIndex]?.isBot) return prev;
         const next = playRondaCard(prev, cardId);
@@ -164,13 +197,13 @@ export function RondaGameTable({
       });
     }, 680);
     return () => clearTimeout(t);
-  }, [assetsReady, game.phase, game.currentTurnIndex, game.dealNumber, game.roundNumber]);
+  }, [assetsReady, game.phase, game.currentTurnIndex, game.dealNumber, game.roundNumber, syncActive, localSeatIndex]);
 
   // Report match completion rewards once
   useEffect(() => {
     if (game.phase !== 'matchOver' || rewardedRef.current) return;
     rewardedRef.current = true;
-    const won = game.winnerTeam === 0;
+    const won = game.winnerTeam !== null && game.winnerTeam === localPlayer.team;
     zanqaAudio.rondaWin(won);
     onFinishMatch({
       won,
@@ -193,8 +226,10 @@ export function RondaGameTable({
         setGame(createNewRondaGame({ mode, targetScore, difficulty, localName: playerName, opponents }));
       } else if (evt.action === 'play' && typeof evt.cardId === 'string') {
         const remoteCardId = evt.cardId;
+        const remoteSeat = typeof evt.seatIndex === 'number' ? evt.seatIndex : null;
         setGame((prev) => {
           if (prev.phase !== 'playing') return prev;
+          if (remoteSeat !== null && prev.currentTurnIndex !== remoteSeat) return prev;
           const active = prev.players[prev.currentTurnIndex];
           if (!active || !active.hand.some((c) => c.id === remoteCardId)) return prev;
           const next = playRondaCard(prev, remoteCardId);
@@ -209,11 +244,81 @@ export function RondaGameTable({
     };
   }, [squad, mode, targetScore, difficulty, playerName, opponents]);
 
+  const startNextSharedRound = (prev: RondaGameState): RondaGameState => {
+    const nextRound = prev.roundNumber + 1;
+    const rng =
+      matchSeedRef.current !== null
+        ? mulberry32((matchSeedRef.current + nextRound * 1013904223) | 0)
+        : undefined;
+    return startRondaRound(
+      {
+        mode: prev.mode,
+        targetScore: prev.targetScore,
+        difficulty: prev.difficulty,
+        players: prev.players,
+        scores: prev.scores,
+        dealerIndex: (prev.dealerIndex + 1) % prev.players.length,
+        roundNumber: nextRound,
+        playerCalloutTotals: prev.playerCalloutTotals,
+      },
+      rng
+    );
+  };
+
+  // Supabase room sync: remote human plays, host-driven bot plays, rematch seeds.
+  useEffect(() => {
+    if (!syncActive) return;
+    return rondaSync.onMessage((msg) => {
+      if (msg.type === 'play' && typeof msg.cardId === 'string') {
+        const remoteCardId = msg.cardId;
+        const remoteSeat = typeof msg.seatIndex === 'number' ? msg.seatIndex : null;
+        setGame((prev) => {
+          if (prev.phase !== 'playing') return prev;
+          if (remoteSeat !== null && prev.currentTurnIndex !== remoteSeat) return prev;
+          const active = prev.players[prev.currentTurnIndex];
+          if (!active || !active.hand.some((c) => c.id === remoteCardId)) return prev;
+          const next = playRondaCard(prev, remoteCardId);
+          if (next.lastPlay?.captured.length) zanqaAudio.cardCapture(next.lastPlay.captured.length);
+          else zanqaAudio.cardSlap();
+          return next;
+        });
+      } else if (msg.type === 'rematch' && typeof msg.seed === 'number') {
+        const seed = msg.seed;
+        matchSeedRef.current = seed;
+        rewardedRef.current = false;
+        seenCalloutIdsRef.current.clear();
+        setActiveBanner(null);
+        setGame(
+          createNewRondaGame({
+            mode,
+            targetScore,
+            difficulty,
+            localName: playerName,
+            opponents,
+            seats: syncSeats ?? undefined,
+            rng: mulberry32(seed),
+          })
+        );
+      } else if (msg.type === 'next-round' && typeof msg.roundNumber === 'number') {
+        const expected = msg.roundNumber;
+        setGame((prev) =>
+          prev.phase === 'roundOver' && prev.roundNumber + 1 === expected
+            ? startNextSharedRound(prev)
+            : prev
+        );
+      }
+    });
+  }, [syncActive, mode, targetScore, difficulty, playerName, opponents, syncSeats]);
+
   const handlePlayMyCard = (cardId: string) => {
     if (!isMyTurn) return;
-    squad?.sendRondaEvent({ action: 'play', cardId });
+    if (syncActive) {
+      rondaSync.send('play', { cardId, seatIndex: localSeatIndex });
+    } else {
+      squad?.sendRondaEvent({ action: 'play', cardId, seatIndex: localSeatIndex });
+    }
     setGame((prev) => {
-      if (prev.phase !== 'playing' || prev.currentTurnIndex !== 0) return prev;
+      if (prev.phase !== 'playing' || prev.currentTurnIndex !== localSeatIndex) return prev;
       const next = playRondaCard(prev, cardId);
       if (next.lastPlay?.captured.length) zanqaAudio.cardCapture(next.lastPlay.captured.length);
       else zanqaAudio.cardSlap();
@@ -222,25 +327,36 @@ export function RondaGameTable({
   };
 
   const handleNextRound = () => {
-    setGame((prev) =>
-      startRondaRound({
-        mode: prev.mode,
-        targetScore: prev.targetScore,
-        difficulty: prev.difficulty,
-        players: prev.players,
-        scores: prev.scores,
-        dealerIndex: (prev.dealerIndex + 1) % prev.players.length,
-        roundNumber: prev.roundNumber + 1,
-        playerCalloutTotals: prev.playerCalloutTotals,
-      })
-    );
+    if (syncActive) {
+      rondaSync.send('next-round', { roundNumber: game.roundNumber + 1 });
+      setGame((prev) => (prev.phase === 'roundOver' ? startNextSharedRound(prev) : prev));
+      return;
+    }
+    setGame((prev) => startNextSharedRound(prev));
   };
 
   const handleRematch = () => {
-    squad?.sendRondaEvent({ action: 'rematch' });
     rewardedRef.current = false;
     seenCalloutIdsRef.current.clear();
     setActiveBanner(null);
+    if (syncActive) {
+      const seed = randomSeed();
+      matchSeedRef.current = seed;
+      rondaSync.send('rematch', { seed });
+      setGame(
+        createNewRondaGame({
+          mode,
+          targetScore,
+          difficulty,
+          localName: playerName,
+          opponents,
+          seats: syncSeats ?? undefined,
+          rng: mulberry32(seed),
+        })
+      );
+      return;
+    }
+    squad?.sendRondaEvent({ action: 'rematch' });
     setGame(createNewRondaGame({ mode, targetScore, difficulty, localName: playerName, opponents }));
   };
 
@@ -682,11 +798,11 @@ export function RondaGameTable({
           <div className="w-full max-w-sm rounded-2xl bg-[#131b30] border border-[#fde68a]/40 p-6 text-center shadow-2xl space-y-4">
             <Trophy
               className={`w-12 h-12 mx-auto ${
-                game.winnerTeam === 0 ? 'text-[#fbbf24]' : 'text-[#fb7185]'
+                game.winnerTeam === localPlayer.team ? 'text-[#fbbf24]' : 'text-[#fb7185]'
               }`}
             />
             <h2 className="font-display text-5xl font-black text-white">
-              {game.winnerTeam === 0 ? 'Victory!' : 'Defeat'}
+              {game.winnerTeam === localPlayer.team ? 'Victory!' : 'Defeat'}
             </h2>
             <p className="font-mono-tabular text-xl font-bold text-[var(--color-sunset-amber)]">
               {game.scores[0]} — {game.scores[1]}

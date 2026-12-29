@@ -49,7 +49,7 @@ export function HubSideModals({
       data-testid={`hub-modal-${active}`}
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#060913]/82 backdrop-blur-sm p-3 sm:p-5"
     >
-      <div className="w-full max-w-3xl max-h-[88dvh] flex flex-col rounded-2xl bg-[#10182b] border border-white/15 shadow-2xl overflow-hidden text-[var(--color-sand-cream)]">
+      <div className="w-full max-w-xl max-h-[88dvh] flex flex-col rounded-2xl bg-[#10182b] border border-white/15 shadow-2xl overflow-hidden text-[var(--color-sand-cream)]">
         <div className="flex items-center justify-between px-5 py-3.5 bg-[#0a1020] border-b border-white/10">
           <h2 className="font-display text-2xl font-black tracking-wide text-[var(--color-sunset-gold)]">
             {TITLES[active]}

@@ -1,4 +1,5 @@
 import { type RondaMatchMode } from './rondaEngine';
+import type { RondaSyncSeat } from './rondaSync';
 
 export interface RondaSeatPlayer {
   id: string;
@@ -27,6 +28,10 @@ export interface RondaRoom {
   maxPlayers: number;
   players: RondaSeatPlayer[];
   messages: RondaRoomMessage[];
+  /** Shared deck seed when launched from a synced (Supabase Presence) room. */
+  syncSeed?: number;
+  /** Absolute seats (real peers + filled bots) shared by every client. */
+  syncSeats?: RondaSyncSeat[];
 }
 
 export const PUBLIC_RONDA_ROOMS: RondaRoom[] = [

@@ -433,6 +433,9 @@ export default function App() {
             mic={mic}
             voice={voice}
             squad={squad}
+            syncSeed={activeRondaRoom?.syncSeed ?? null}
+            syncSeats={activeRondaRoom?.syncSeats ?? null}
+            syncCode={activeRondaRoom?.code ?? null}
             onFinishMatch={() => {}}
             onExit={() => setMode('title')}
           />

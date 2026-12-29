@@ -28,11 +28,11 @@ export function PosterInspectorModal({ open, onClose }: PosterInspectorModalProp
       role="dialog"
       aria-modal="true"
       aria-label="Cover art inspector"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 md:p-8"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-5"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-5xl bg-[var(--color-dusk-surface)] border border-[var(--color-dusk-line-strong)] rounded-xl overflow-hidden shadow-2xl grid lg:grid-cols-[1fr_320px]"
+        className="relative w-full max-w-3xl max-h-[88dvh] overflow-y-auto bg-[var(--color-dusk-surface)] border border-[var(--color-dusk-line-strong)] rounded-xl shadow-2xl grid lg:grid-cols-[1fr_280px]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="relative bg-[#0e0a1a] flex items-center justify-center min-h-[340px]">

@@ -86,7 +86,7 @@ export function GameModeSelectorModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl bg-[#0e1526]/96 border border-white/15 shadow-[0_24px_70px_rgba(0,0,0,0.75)] p-4 sm:p-6 space-y-4"
+        className="w-full max-w-lg max-h-[88dvh] overflow-y-auto rounded-2xl bg-[#0e1526]/96 border border-white/15 shadow-[0_24px_70px_rgba(0,0,0,0.75)] p-4 sm:p-5 space-y-4"
       >
         <div className="flex items-center justify-between gap-3">
           <div>

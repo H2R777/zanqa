@@ -70,7 +70,7 @@ export function PartyPanelModal({
       aria-label="Squad party"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
     >
-      <div className="w-full max-w-lg rounded-2xl bg-[#10182b] border border-white/15 p-5 shadow-2xl space-y-4 max-h-[90dvh] overflow-y-auto">
+      <div className="w-full max-w-md rounded-2xl bg-[#10182b] border border-white/15 p-4 sm:p-5 shadow-2xl space-y-4 max-h-[88dvh] overflow-y-auto">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[#38bdf8]/15 border border-[#38bdf8]/35 flex items-center justify-center text-[#38bdf8]">

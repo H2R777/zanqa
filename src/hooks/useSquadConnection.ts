@@ -37,6 +37,7 @@ import {
   WeaponId,
   getMaxPlayersForFormat,
   getShootFormatMeta,
+  getWeaponById,
 } from '../shared/types';
 import {
   ROOM_CODE_ALPHABET,
@@ -56,6 +57,8 @@ import {
   signInWithGoogle,
   signOutUser,
 } from '../lib/firebase';
+import type { RealtimeChannel } from '@supabase/supabase-js';
+import { supabase } from '../lib/supabase';
 
 export interface SquadConnectionState {
   authReady: boolean;
@@ -64,6 +67,8 @@ export interface SquadConnectionState {
   wsConnected: boolean;
   memberId: string | null;
   roomCode: string | null;
+  roomHostId: string | null;
+  isRoomHost: boolean;
   isPublicRoom: boolean;
   roomLevelId: string | null;
   roomGameMode: GameMode;
@@ -214,6 +219,41 @@ function toMs(val: unknown): number {
   return Date.now();
 }
 
+interface HostArenaPlayer {
+  memberId: string;
+  name: string;
+  team: TeamId;
+  weapon: WeaponId;
+  hp: number;
+  alive: boolean;
+  kills: number;
+  deaths: number;
+}
+
+interface HostArenaState {
+  format: ShootFormat;
+  matchOver: boolean;
+  winnerTeam: TeamId | null;
+  winnerPlayerId: string | null;
+  winnerName: string | null;
+  teamAScore: number;
+  teamBScore: number;
+  players: Map<string, HostArenaPlayer>;
+}
+
+function createHostArenaState(format: ShootFormat): HostArenaState {
+  return {
+    format,
+    matchOver: false,
+    winnerTeam: null,
+    winnerPlayerId: null,
+    winnerName: null,
+    teamAScore: 0,
+    teamBScore: 0,
+    players: new Map(),
+  };
+}
+
 export function useSquadConnection(): SquadConnectionState {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -223,6 +263,9 @@ export function useSquadConnection(): SquadConnectionState {
   const [roomGameMode, setRoomGameMode] = useState<GameMode>('parkour');
   const [roomShootFormat, setRoomShootFormat] = useState<ShootFormat>('4v4');
   const [roomTargetKills, setRoomTargetKills] = useState<number>(16);
+  const [roomHostId, setRoomHostId] = useState<string | null>(null);
+  const roomHostIdRef = useRef<string | null>(null);
+  const roomTargetKillsRef = useRef<number>(16);
   const [arenaScoreboard, setArenaScoreboard] = useState<ArenaScoreboardState | null>(null);
   const [members, setMembers] = useState<RoomMember[]>([]);
   const [messages, setMessages] = useState<RoomMessage[]>([]);
@@ -243,6 +286,13 @@ export function useSquadConnection(): SquadConnectionState {
   const onArenaHitRef = useRef<((evt: ArenaHitEvent) => void) | null>(null);
   const onArenaRoundRef = useRef<((evt: ArenaRoundEvent) => void) | null>(null);
   const onRondaEventRef = useRef<((evt: Record<string, unknown>) => void) | null>(null);
+  const realtimeChannelRef = useRef<RealtimeChannel | null>(null);
+  const relayJoinedRef = useRef(false);
+  const relayHandlerRef = useRef<((data: Record<string, unknown>) => void) | null>(null);
+  const lastSentPacketRef = useRef<Record<string, unknown> | null>(null);
+  const lastScoreboardRef = useRef<ArenaScoreboardState | null>(null);
+  const presenceOnlyIdsRef = useRef<Set<string>>(new Set());
+  const hostArenaRef = useRef<HostArenaState>(createHostArenaState('4v4'));
   const safeWsSend = useCallback((ws: WebSocket | null, payload: Record<string, unknown>) => {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     try {
@@ -258,6 +308,7 @@ export function useSquadConnection(): SquadConnectionState {
   const roomShootFormatRef = useRef<ShootFormat>('4v4');
   roomGameModeRef.current = roomGameMode;
   roomShootFormatRef.current = roomShootFormat;
+  roomTargetKillsRef.current = roomTargetKills;
 
   const setStructuredError = useCallback(
     (code: RoomErrorCode, opts?: { roomCode?: string; region?: string; expectedRegion?: string }) => {
@@ -333,6 +384,10 @@ export function useSquadConnection(): SquadConnectionState {
         const data = snap.data();
         if (data.status === 'expired' || Number(data.expiresAtMs || 0) <= Date.now()) {
           setStructuredError('ROOM_EXPIRED', { roomCode });
+        }
+        if (typeof data.hostId === 'string' && data.hostId.length > 0) {
+          setRoomHostId(data.hostId);
+          roomHostIdRef.current = data.hostId;
         }
         setIsPublicRoom(Boolean(data.isPublic));
         if (typeof data.levelId === 'string' && data.levelId.length > 0) {
@@ -461,6 +516,645 @@ export function useSquadConnection(): SquadConnectionState {
     };
   }, [authReady, user, roomCode, setStructuredError]);
 
+
+  const broadcastMesh = useCallback((payload: Record<string, unknown>) => {
+    const ch = realtimeChannelRef.current;
+    if (!ch) return;
+    void ch
+      .send({ type: 'broadcast', event: 'relay', payload })
+      .catch(() => {});
+  }, []);
+
+  // Replicates the server.ts relay enrichments on the client mesh so the
+  // existing message handlers keep working unchanged over Supabase Broadcast.
+  const toMeshPayload = useCallback((payload: Record<string, unknown>): Record<string, unknown> => {
+    const uid = auth.currentUser?.uid ?? '';
+    const type = typeof payload.type === 'string' ? payload.type : '';
+    if (type === 'player:move') {
+      return {
+        ...payload,
+        type: 'player:moved',
+        memberId: uid,
+        name: typeof payload.name === 'string' ? payload.name : currentNameRef.current,
+        character:
+          typeof payload.character === 'string' ? payload.character : currentCharRef.current,
+        ts: typeof payload.ts === 'number' ? payload.ts : Date.now(),
+        _from: uid,
+      };
+    }
+    if (type === 'player:push') {
+      const rawDx = Number(payload.dirX ?? 0) || 0;
+      const rawDz = Number(payload.dirZ ?? 1) || 1;
+      const len = Math.hypot(rawDx, rawDz) || 1;
+      return {
+        type: 'player:pushed',
+        eventId: crypto.randomUUID(),
+        attackerId: uid,
+        attackerName: currentNameRef.current,
+        targetId: typeof payload.targetId === 'string' ? payload.targetId : null,
+        originX: Number(payload.originX ?? 0),
+        originY: Number(payload.originY ?? 0),
+        originZ: Number(payload.originZ ?? 0),
+        dirX: rawDx / len,
+        dirZ: rawDz / len,
+        impulseSpeed: 9.2,
+        liftVel: 4.8,
+        knockdownDuration: 1.45,
+        ts: Date.now(),
+        _from: uid,
+      };
+    }
+    if (type === 'arena:shoot') {
+      return {
+        ...payload,
+        eventId: crypto.randomUUID(),
+        shooterId: uid,
+        shooterName: currentNameRef.current,
+        ts: Date.now(),
+        _from: uid,
+      };
+    }
+    if (type === 'arena:weapon') {
+      return { type: 'arena:weapon', memberId: uid, weapon: payload.weapon, _from: uid };
+    }
+    if (type === 'arena:respawn') {
+      return {
+        type: 'arena:respawn',
+        memberId: uid,
+        x: payload.x,
+        y: payload.y,
+        z: payload.z,
+        _from: uid,
+      };
+    }
+    if (type === 'ronda:event') {
+      return {
+        ...payload,
+        senderId: uid,
+        senderName:
+          typeof payload.senderName === 'string' ? payload.senderName : currentNameRef.current,
+        ts: Date.now(),
+        _from: uid,
+      };
+    }
+    if (type === 'member:update') {
+      return { ...payload, memberId: uid, _from: uid };
+    }
+    return { ...payload, _from: uid };
+  }, []);
+
+  const ensureHostPlayer = useCallback(
+    (memberId: string, patch: Partial<HostArenaPlayer> = {}): HostArenaPlayer => {
+      const st = hostArenaRef.current;
+      let player = st.players.get(memberId);
+      if (!player) {
+        const team: TeamId =
+          st.format === 'ffa' ? 'ffa' : st.players.size % 2 === 0 ? 'A' : 'B';
+        player = {
+          memberId,
+          name: patch.name || 'Runner',
+          team: patch.team || team,
+          weapon: patch.weapon || 'ak47',
+          hp: 100,
+          alive: true,
+          kills: 0,
+          deaths: 0,
+        };
+        st.players.set(memberId, player);
+      }
+      if (patch.name) player.name = patch.name;
+      if (patch.weapon) player.weapon = patch.weapon;
+      if (patch.team) player.team = patch.team;
+      return player;
+    },
+    []
+  );
+
+  const buildHostScoreboard = useCallback((): ArenaScoreboardState => {
+    const st = hostArenaRef.current;
+    return {
+      gameMode: 'shoot',
+      format: st.format,
+      targetKills: roomTargetKillsRef.current,
+      teamAScore: st.teamAScore,
+      teamBScore: st.teamBScore,
+      matchOver: st.matchOver,
+      winnerTeam: st.winnerTeam,
+      winnerPlayerId: st.winnerPlayerId,
+      winnerName: st.winnerName,
+      roundNumber: 1,
+      roundOver: false,
+      roundWinnerTeam: null,
+      roundWinnerName: null,
+      players: [...st.players.values()].map((pl) => ({
+        memberId: pl.memberId,
+        name: pl.name,
+        team: pl.team,
+        weapon: pl.weapon,
+        hp: pl.hp,
+        alive: pl.alive,
+        kills: pl.kills,
+        deaths: pl.deaths,
+      })),
+    };
+  }, []);
+
+  const broadcastHostScoreboard = useCallback(() => {
+    const scoreboard = buildHostScoreboard();
+    lastScoreboardRef.current = scoreboard;
+    broadcastMesh({
+      type: 'arena:score',
+      ...scoreboard,
+      _from: auth.currentUser?.uid ?? '',
+    });
+  }, [buildHostScoreboard, broadcastMesh]);
+
+  // Host-authoritative arena hit resolution (replaces server.ts on Vercel):
+  // the shooter already raycast the shot, the host validates team/aliveness/
+  // range, applies weapon damage, then broadcasts shot + hit + scoreboard.
+  const hostProcessShoot = useCallback(
+    (msg: Record<string, unknown>) => {
+      const myId = auth.currentUser?.uid ?? '';
+      const shooterId =
+        typeof msg.shooterId === 'string' ? msg.shooterId : typeof msg.memberId === 'string' ? msg.memberId : '';
+      if (!shooterId) return;
+      const st = hostArenaRef.current;
+      st.format = roomShootFormatRef.current;
+      const weapon = getWeaponById(
+        (typeof msg.weapon === 'string' ? msg.weapon : 'ak47') as WeaponId
+      );
+      const shooterPkt = shooterId === myId ? undefined : remoteStatesRef.current.get(shooterId);
+      const shooter = ensureHostPlayer(shooterId, {
+        name:
+          shooterPkt?.name ||
+          (typeof msg.shooterName === 'string' ? msg.shooterName : undefined),
+        weapon: weapon.id,
+        team: shooterPkt?.team,
+      });
+      const originX = Number(msg.originX ?? shooterPkt?.x ?? 0);
+      const originY = Number(msg.originY ?? 0);
+      const originZ = Number(msg.originZ ?? shooterPkt?.z ?? 0);
+      const headshot = Boolean(msg.headshot);
+      let hitPlayerId =
+        typeof msg.hitPlayerId === 'string' && msg.hitPlayerId !== shooterId ? msg.hitPlayerId : null;
+      let damage = 0;
+      let hitEvent: Record<string, unknown> | null = null;
+      let scoreboardChanged = false;
+
+      if (hitPlayerId) {
+        const targetPkt =
+          hitPlayerId === myId ? undefined : remoteStatesRef.current.get(hitPlayerId);
+        const target = ensureHostPlayer(hitPlayerId, {
+          name: targetPkt?.name,
+          weapon: targetPkt?.weapon,
+          team: targetPkt?.team,
+        });
+        const friendly =
+          st.format !== 'ffa' && shooter.team !== 'ffa' && shooter.team === target.team;
+        const dist = targetPkt
+          ? Math.hypot(targetPkt.x - originX, targetPkt.z - originZ)
+          : Math.hypot(Number(msg.hitX ?? originX) - originX, Number(msg.hitZ ?? originZ) - originZ);
+        if (!target.alive || friendly || dist > 75) {
+          hitPlayerId = null;
+        } else {
+          damage = headshot ? weapon.headshotDamage : weapon.damage;
+          target.hp = Math.max(0, target.hp - damage);
+          const killed = target.hp <= 0;
+          if (killed) {
+            target.alive = false;
+            target.deaths += 1;
+            shooter.kills += 1;
+            if (st.format === 'ffa') {
+              if (shooter.kills >= roomTargetKillsRef.current) {
+                st.matchOver = true;
+                st.winnerTeam = 'ffa';
+                st.winnerPlayerId = shooter.memberId;
+                st.winnerName = shooter.name;
+              }
+            } else if (shooter.team === 'A') {
+              st.teamAScore += 1;
+              if (st.teamAScore >= roomTargetKillsRef.current) {
+                st.matchOver = true;
+                st.winnerTeam = 'A';
+                st.winnerName = 'Team A';
+              }
+            } else if (shooter.team === 'B') {
+              st.teamBScore += 1;
+              if (st.teamBScore >= roomTargetKillsRef.current) {
+                st.matchOver = true;
+                st.winnerTeam = 'B';
+                st.winnerName = 'Team B';
+              }
+            }
+            scoreboardChanged = true;
+          }
+          hitEvent = {
+            type: 'arena:hit',
+            eventId: crypto.randomUUID(),
+            attackerId: shooterId,
+            attackerName: shooter.name,
+            targetId: target.memberId,
+            targetName: target.name,
+            weapon: weapon.id,
+            damage,
+            headshot,
+            remainingHp: target.hp,
+            killed,
+            ts: Date.now(),
+            _from: myId,
+          };
+        }
+      }
+
+      broadcastMesh({
+        ...msg,
+        type: 'arena:shot',
+        eventId: typeof msg.eventId === 'string' ? msg.eventId : crypto.randomUUID(),
+        shooterId,
+        shooterName: shooter.name,
+        weapon: weapon.id,
+        originX,
+        originY,
+        originZ,
+        hitPlayerId,
+        damage,
+        headshot,
+        ts: Date.now(),
+        _from: myId,
+      });
+      if (hitEvent) broadcastMesh(hitEvent);
+      if (scoreboardChanged) broadcastHostScoreboard();
+    },
+    [broadcastHostScoreboard, broadcastMesh, ensureHostPlayer]
+  );
+
+  const hostResetArena = useCallback(() => {
+    const st = hostArenaRef.current;
+    st.format = roomShootFormatRef.current;
+    st.teamAScore = 0;
+    st.teamBScore = 0;
+    st.matchOver = false;
+    st.winnerTeam = null;
+    st.winnerPlayerId = null;
+    st.winnerName = null;
+    for (const pl of st.players.values()) {
+      pl.hp = 100;
+      pl.alive = true;
+      pl.kills = 0;
+      pl.deaths = 0;
+    }
+    broadcastHostScoreboard();
+  }, [broadcastHostScoreboard]);
+
+  const hostApplyConfig = useCallback(
+    (msg: Record<string, unknown>) => {
+      const st = hostArenaRef.current;
+      const fmt = msg.format;
+      if (fmt === '1v1' || fmt === '2v2' || fmt === '4v4' || fmt === 'ffa') {
+        st.format = fmt;
+      }
+      let idx = 0;
+      for (const pl of st.players.values()) {
+        pl.team = st.format === 'ffa' ? 'ffa' : idx % 2 === 0 ? 'A' : 'B';
+        idx += 1;
+      }
+      broadcastHostScoreboard();
+    },
+    [broadcastHostScoreboard]
+  );
+
+  const handleRelayMessage = useCallback(
+    (data: Record<string, unknown>) => {
+      const myId = auth.currentUser?.uid ?? '';
+
+      if (data.type === 'relay:snapshot' && Array.isArray(data.players)) {
+        for (const rawP of data.players) {
+          const p = rawP as PlayerSyncPacket;
+          if (!p || !p.memberId || p.memberId === myId) continue;
+          remoteStatesRef.current.set(p.memberId, p);
+        }
+        if (data.arena && typeof data.arena === 'object') {
+          setArenaScoreboard(data.arena as ArenaScoreboardState);
+        }
+        return;
+      }
+
+      if (data.type === 'relay:snapshot-request') {
+        const last = lastSentPacketRef.current;
+        if (last) broadcastMesh({ ...last, _from: myId });
+        if (roomHostIdRef.current && roomHostIdRef.current === myId && lastScoreboardRef.current) {
+          broadcastMesh({ type: 'arena:score', ...lastScoreboardRef.current, _from: myId });
+        }
+        return;
+      }
+
+      if (data.type === 'arena:score') {
+        lastScoreboardRef.current = data as unknown as ArenaScoreboardState;
+        setArenaScoreboard(data as unknown as ArenaScoreboardState);
+        return;
+      }
+
+      if (data.type === 'arena:shot') {
+        onArenaShotRef.current?.(data as unknown as ArenaShotEvent);
+        return;
+      }
+
+      if (data.type === 'arena:shoot') {
+        if (roomHostIdRef.current === myId && String(data.shooterId || '') !== myId) {
+          hostProcessShoot(data);
+        }
+        return;
+      }
+
+      if (data.type === 'arena:config') {
+        if (roomHostIdRef.current === myId && String(data._from || '') !== myId) {
+          hostApplyConfig(data);
+        }
+        return;
+      }
+
+      if (data.type === 'arena:reset') {
+        if (roomHostIdRef.current === myId && String(data._from || '') !== myId) {
+          hostResetArena();
+        }
+        return;
+      }
+
+      if (data.type === 'arena:respawn') {
+        const rid = String(data.memberId || '');
+        if (rid && rid !== myId) {
+          const prev = remoteStatesRef.current.get(rid);
+          if (prev) {
+            remoteStatesRef.current.set(rid, {
+              ...prev,
+              x: Number(data.x ?? prev.x),
+              y: Number(data.y ?? prev.y),
+              z: Number(data.z ?? prev.z),
+              hp: 100,
+              alive: true,
+              ts: Date.now(),
+            });
+          }
+          const hostEntry = hostArenaRef.current.players.get(rid);
+          if (hostEntry) {
+            hostEntry.hp = 100;
+            hostEntry.alive = true;
+          }
+        }
+        return;
+      }
+
+      if (data.type === 'arena:hit') {
+        onArenaHitRef.current?.(data as unknown as ArenaHitEvent);
+        return;
+      }
+
+      if (data.type === 'arena:round') {
+        onArenaRoundRef.current?.(data as unknown as ArenaRoundEvent);
+        return;
+      }
+
+      if (data.type === 'ronda:event') {
+        onRondaEventRef.current?.(data);
+        return;
+      }
+
+      if (data.type === 'arena:weapon') {
+        const wId = String(data.memberId || '');
+        const wVal = data.weapon as WeaponId;
+        const prev = remoteStatesRef.current.get(wId);
+        if (prev) prev.weapon = wVal;
+        return;
+      }
+
+      if (data.type === 'relay:member:left') {
+        const leftId = String(data.memberId || '');
+        if (leftId) remoteStatesRef.current.delete(leftId);
+        return;
+      }
+
+      if (data.type === 'player:pushed') {
+        const evt: PushEventPayload = {
+          eventId: String(data.eventId || ''),
+          attackerId: String(data.attackerId || ''),
+          attackerName: String(data.attackerName || 'Runner'),
+          targetId: typeof data.targetId === 'string' ? data.targetId : null,
+          originX: Number(data.originX ?? 0),
+          originY: Number(data.originY ?? 0),
+          originZ: Number(data.originZ ?? 0),
+          dirX: Number(data.dirX ?? 0),
+          dirZ: Number(data.dirZ ?? 1),
+          impulseSpeed: Number(data.impulseSpeed ?? 9.2),
+          liftVel: Number(data.liftVel ?? 4.8),
+          knockdownDuration: Number(data.knockdownDuration ?? 1.45),
+          ts: Number(data.ts ?? Date.now()),
+        };
+        onRemotePushRef.current?.(evt);
+        return;
+      }
+
+      if (data.type === 'player:moved') {
+        const id = String(data.memberId || '');
+        if (!id || id === myId) return;
+        const pkt: PlayerSyncPacket = {
+          memberId: id,
+          x: Number(data.x ?? 0),
+          y: Number(data.y ?? 0),
+          z: Number(data.z ?? 0),
+          vx: Number(data.vx ?? 0),
+          vy: Number(data.vy ?? 0),
+          vz: Number(data.vz ?? 0),
+          yaw: Number(data.yaw ?? Math.PI / 2),
+          onGround: Boolean(data.onGround),
+          animState: (typeof data.animState === 'string' ? data.animState : 'idle') as PlayerAnimState,
+          knockedDown: Boolean(data.knockedDown),
+          knockdownTimer: Number(data.knockdownTimer ?? 0),
+          knockdownDirX: Number(data.knockdownDirX ?? 0),
+          knockdownDirZ: Number(data.knockdownDirZ ?? 1),
+          pushSeq: Number(data.pushSeq ?? 0),
+          ts: Number(data.ts ?? Date.now()),
+          character: typeof data.character === 'string' ? (data.character as CharacterId) : undefined,
+          name: typeof data.name === 'string' ? data.name : undefined,
+          team: typeof data.team === 'string' ? (data.team as TeamId) : undefined,
+          weapon: typeof data.weapon === 'string' ? (data.weapon as WeaponId) : undefined,
+          hp: typeof data.hp === 'number' ? data.hp : undefined,
+          alive: typeof data.alive === 'boolean' ? data.alive : undefined,
+          kills: typeof data.kills === 'number' ? data.kills : undefined,
+          deaths: typeof data.deaths === 'number' ? data.deaths : undefined,
+          crouching: typeof data.crouching === 'boolean' ? data.crouching : undefined,
+        };
+        // Store directly into mutable ref for 60Hz rendering with zero React rerender lag!
+        remoteStatesRef.current.set(id, pkt);
+        if (roomHostIdRef.current === myId) {
+          ensureHostPlayer(id, { name: pkt.name, team: pkt.team, weapon: pkt.weapon });
+        }
+        wsPositionsRef.current.set(id, {
+          x: pkt.x,
+          y: pkt.y,
+          z: pkt.z,
+          vx: pkt.vx,
+          vy: pkt.vy,
+          vz: pkt.vz,
+          yaw: pkt.yaw,
+          onGround: pkt.onGround,
+          animState: pkt.animState,
+          knockedDown: pkt.knockedDown,
+          team: pkt.team,
+          weapon: pkt.weapon,
+        });
+        return;
+      }
+
+      if (data.type === 'member:state') {
+        const id = String(data.memberId || '');
+        if (!id) return;
+        const prev = wsPositionsRef.current.get(id) || {};
+        const patch: Partial<RoomMember> = {
+          speakingLevel: Number(data.speakingLevel ?? prev.speakingLevel ?? 0),
+          muted: Boolean(data.muted),
+          ...(typeof data.character === 'string'
+            ? { character: data.character as CharacterId }
+            : {}),
+        };
+        wsPositionsRef.current.set(id, { ...prev, ...patch });
+        setMembers((current) => {
+          const idx = current.findIndex((m) => m.id === id);
+          if (idx === -1) return current;
+          const next = current.slice();
+          next[idx] = { ...next[idx], ...patch };
+          return next;
+        });
+      }
+    },
+    [broadcastMesh, ensureHostPlayer, hostApplyConfig, hostProcessShoot, hostResetArena]
+  );
+
+  useEffect(() => {
+    relayHandlerRef.current = handleRelayMessage;
+  }, [handleRelayMessage]);
+
+  const sendRelay = useCallback(
+    (payload: Record<string, unknown>) => {
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify(payload));
+          if (payload.type === 'player:move') {
+            lastSentPacketRef.current = toMeshPayload(payload);
+          }
+          return;
+        } catch {
+          // fall through to Supabase relay
+        }
+      }
+      if (!realtimeChannelRef.current || !relayJoinedRef.current) return;
+      const mesh = toMeshPayload(payload);
+      if (payload.type === 'player:move') lastSentPacketRef.current = mesh;
+      broadcastMesh(mesh);
+      const myId = auth.currentUser?.uid ?? '';
+      if (roomHostIdRef.current && roomHostIdRef.current === myId) {
+        if (payload.type === 'arena:shoot') hostProcessShoot(mesh);
+        else if (payload.type === 'arena:reset') hostResetArena();
+        else if (payload.type === 'arena:config') hostApplyConfig(mesh);
+      }
+    },
+    [broadcastMesh, hostApplyConfig, hostProcessShoot, hostResetArena, toMeshPayload]
+  );
+
+
+  // Supabase Realtime relay: works on Vercel where the server.ts WebSocket
+  // cannot run. Same room code -> same channel -> same live game.
+  useEffect(() => {
+    const uid = user?.uid;
+    if (!supabase || !roomCode || !uid) return;
+    const channel = supabase.channel(`zanqa-room-${roomCode}`, {
+      config: {
+        broadcast: { self: false, ack: false },
+        presence: { key: uid },
+      },
+    });
+    realtimeChannelRef.current = channel;
+    channel.on('broadcast', { event: 'relay' }, ({ payload }: { payload: Record<string, unknown> }) => {
+      if (!payload || typeof payload !== 'object') return;
+      if (payload._from === uid) return;
+      relayHandlerRef.current?.(payload);
+    });
+    channel.on('presence', { event: 'sync' }, () => {
+      const state = channel.presenceState() as Record<string, unknown>;
+      const present = new Map<string, { name: string; character: CharacterId }>();
+      for (const entries of Object.values(state)) {
+        if (!Array.isArray(entries)) continue;
+        for (const raw of entries) {
+          const p = raw as { memberId?: unknown; name?: unknown; character?: unknown };
+          const id = typeof p.memberId === 'string' ? p.memberId : '';
+          if (!id || id === uid) continue;
+          present.set(id, {
+            name: typeof p.name === 'string' && p.name.trim() ? p.name : 'Runner',
+            character:
+              typeof p.character === 'string'
+                ? (p.character as CharacterId)
+                : currentCharRef.current,
+          });
+        }
+      }
+      setMembers((prev) => {
+        const byId = new Map(prev.map((m) => [m.id, m]));
+        let changed = false;
+        for (const [id, info] of present) {
+          if (!byId.has(id)) {
+            byId.set(id, {
+              id,
+              name: info.name,
+              character: info.character,
+              x: 160,
+              y: 420,
+              vx: 0,
+              vy: 0,
+              facing: 1,
+              onGround: true,
+              speakingLevel: 0,
+              muted: false,
+              echoes: 0,
+              ready: true,
+              team: roomShootFormatRef.current === 'ffa' ? 'ffa' : undefined,
+              weapon: 'ak47',
+            });
+            presenceOnlyIdsRef.current.add(id);
+            changed = true;
+          }
+        }
+        for (const id of [...presenceOnlyIdsRef.current]) {
+          if (!present.has(id)) {
+            presenceOnlyIdsRef.current.delete(id);
+            if (byId.delete(id)) changed = true;
+          }
+        }
+        return changed ? [...byId.values()] : prev;
+      });
+    });
+    void channel.subscribe(async (status) => {
+      if (status === 'SUBSCRIBED') {
+        relayJoinedRef.current = true;
+        setWsConnected(true);
+        await channel.track({
+          memberId: uid,
+          name: currentNameRef.current,
+          character: currentCharRef.current,
+          joinedAt: Date.now(),
+        });
+        broadcastMesh({ type: 'relay:snapshot-request', memberId: uid, _from: uid });
+      }
+    });
+    return () => {
+      relayJoinedRef.current = false;
+      realtimeChannelRef.current = null;
+      if (supabase) void supabase.removeChannel(channel);
+      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+        setWsConnected(false);
+      }
+    };
+  }, [roomCode, user?.uid, broadcastMesh]);
+
   // High-frequency WebSocket relay for instant 3D movement, push events & voice waves (auto-reconnects)
   useEffect(() => {
     if (!roomCode || !user) {
@@ -498,152 +1192,11 @@ export function useSquadConnection(): SquadConnectionState {
       };
 
       ws.onmessage = (event) => {
-        let data: Record<string, unknown>;
         try {
-          data = JSON.parse(String(event.data)) as Record<string, unknown>;
+          const data = JSON.parse(String(event.data)) as Record<string, unknown>;
+          relayHandlerRef.current?.(data);
         } catch {
           return;
-        }
-
-        if (data.type === 'relay:snapshot' && Array.isArray(data.players)) {
-          for (const rawP of data.players) {
-            const p = rawP as PlayerSyncPacket;
-            if (!p || !p.memberId || p.memberId === user.uid) continue;
-            remoteStatesRef.current.set(p.memberId, p);
-          }
-          if (data.arena && typeof data.arena === 'object') {
-            setArenaScoreboard(data.arena as ArenaScoreboardState);
-          }
-          return;
-        }
-
-        if (data.type === 'arena:score') {
-          setArenaScoreboard(data as unknown as ArenaScoreboardState);
-          return;
-        }
-
-        if (data.type === 'arena:shot') {
-          onArenaShotRef.current?.(data as unknown as ArenaShotEvent);
-          return;
-        }
-
-        if (data.type === 'arena:hit') {
-          onArenaHitRef.current?.(data as unknown as ArenaHitEvent);
-          return;
-        }
-
-        if (data.type === 'arena:round') {
-          onArenaRoundRef.current?.(data as unknown as ArenaRoundEvent);
-          return;
-        }
-
-        if (data.type === 'ronda:event') {
-          onRondaEventRef.current?.(data);
-          return;
-        }
-
-        if (data.type === 'arena:weapon') {
-          const wId = String(data.memberId || '');
-          const wVal = data.weapon as WeaponId;
-          const prev = remoteStatesRef.current.get(wId);
-          if (prev) prev.weapon = wVal;
-          return;
-        }
-
-        if (data.type === 'relay:member:left') {
-          const leftId = String(data.memberId || '');
-          if (leftId) remoteStatesRef.current.delete(leftId);
-          return;
-        }
-
-        if (data.type === 'player:pushed') {
-          const evt: PushEventPayload = {
-            eventId: String(data.eventId || ''),
-            attackerId: String(data.attackerId || ''),
-            attackerName: String(data.attackerName || 'Runner'),
-            targetId: typeof data.targetId === 'string' ? data.targetId : null,
-            originX: Number(data.originX ?? 0),
-            originY: Number(data.originY ?? 0),
-            originZ: Number(data.originZ ?? 0),
-            dirX: Number(data.dirX ?? 0),
-            dirZ: Number(data.dirZ ?? 1),
-            impulseSpeed: Number(data.impulseSpeed ?? 9.2),
-            liftVel: Number(data.liftVel ?? 4.8),
-            knockdownDuration: Number(data.knockdownDuration ?? 1.45),
-            ts: Number(data.ts ?? Date.now()),
-          };
-          onRemotePushRef.current?.(evt);
-          return;
-        }
-
-        if (data.type === 'player:moved') {
-          const id = String(data.memberId || '');
-          if (!id || id === user.uid) return;
-          const pkt: PlayerSyncPacket = {
-            memberId: id,
-            x: Number(data.x ?? 0),
-            y: Number(data.y ?? 0),
-            z: Number(data.z ?? 0),
-            vx: Number(data.vx ?? 0),
-            vy: Number(data.vy ?? 0),
-            vz: Number(data.vz ?? 0),
-            yaw: Number(data.yaw ?? Math.PI / 2),
-            onGround: Boolean(data.onGround),
-            animState: (typeof data.animState === 'string' ? data.animState : 'idle') as PlayerAnimState,
-            knockedDown: Boolean(data.knockedDown),
-            knockdownTimer: Number(data.knockdownTimer ?? 0),
-            knockdownDirX: Number(data.knockdownDirX ?? 0),
-            knockdownDirZ: Number(data.knockdownDirZ ?? 1),
-            pushSeq: Number(data.pushSeq ?? 0),
-            ts: Number(data.ts ?? Date.now()),
-            character: typeof data.character === 'string' ? (data.character as CharacterId) : undefined,
-            name: typeof data.name === 'string' ? data.name : undefined,
-            team: typeof data.team === 'string' ? (data.team as TeamId) : undefined,
-            weapon: typeof data.weapon === 'string' ? (data.weapon as WeaponId) : undefined,
-            hp: typeof data.hp === 'number' ? data.hp : undefined,
-            alive: typeof data.alive === 'boolean' ? data.alive : undefined,
-            kills: typeof data.kills === 'number' ? data.kills : undefined,
-            deaths: typeof data.deaths === 'number' ? data.deaths : undefined,
-            crouching: typeof data.crouching === 'boolean' ? data.crouching : undefined,
-          };
-          // Store directly into mutable ref for 60Hz rendering with zero React rerender lag!
-          remoteStatesRef.current.set(id, pkt);
-          wsPositionsRef.current.set(id, {
-            x: pkt.x,
-            y: pkt.y,
-            z: pkt.z,
-            vx: pkt.vx,
-            vy: pkt.vy,
-            vz: pkt.vz,
-            yaw: pkt.yaw,
-            onGround: pkt.onGround,
-            animState: pkt.animState,
-            knockedDown: pkt.knockedDown,
-            team: pkt.team,
-            weapon: pkt.weapon,
-          });
-          return;
-        }
-
-        if (data.type === 'member:state') {
-          const id = String(data.memberId || '');
-          if (!id) return;
-          const prev = wsPositionsRef.current.get(id) || {};
-          const patch: Partial<RoomMember> = {
-            speakingLevel: Number(data.speakingLevel ?? prev.speakingLevel ?? 0),
-            muted: Boolean(data.muted),
-            ...(typeof data.character === 'string'
-              ? { character: data.character as CharacterId }
-              : {}),
-          };
-          wsPositionsRef.current.set(id, { ...prev, ...patch });
-          setMembers((current) => {
-            const idx = current.findIndex((m) => m.id === id);
-            if (idx === -1) return current;
-            const next = current.slice();
-            next[idx] = { ...next[idx], ...patch };
-            return next;
-          });
         }
       };
 
@@ -1101,7 +1654,7 @@ export function useSquadConnection(): SquadConnectionState {
       setRoomGameMode(gameMode);
       setRoomShootFormat(shootFormat);
       setRoomTargetKills(targetKills);
-      safeWsSend(wsRef.current, { type: 'arena:config', gameMode, format: shootFormat });
+      sendRelay({ type: 'arena:config', gameMode, format: shootFormat });
       if (!roomCode || !auth.currentUser) return;
       void updateDoc(doc(db, 'rooms', roomCode), {
         gameMode,
@@ -1170,7 +1723,7 @@ export function useSquadConnection(): SquadConnectionState {
       facing: 1 | -1;
       onGround: boolean;
     }) => {
-      safeWsSend(wsRef.current, { type: 'player:move', ...payload });
+      sendRelay({ type: 'player:move', ...payload });
       const now = Date.now();
       const uid = auth.currentUser?.uid;
       if (roomCode && uid && now - lastDbPosWriteRef.current >= 1500) {
@@ -1211,7 +1764,7 @@ export function useSquadConnection(): SquadConnectionState {
       deaths?: number;
       crouching?: boolean;
     }) => {
-      safeWsSend(wsRef.current, {
+      sendRelay({
         type: 'player:move',
         ...payload,
         name: currentNameRef.current,
@@ -1244,18 +1797,18 @@ export function useSquadConnection(): SquadConnectionState {
       dirX: number;
       dirZ: number;
     }) => {
-      safeWsSend(wsRef.current, {
+      sendRelay({
         type: 'player:push',
         ...payload,
         attackerName: currentNameRef.current,
       });
     },
-    [safeWsSend]
+    [sendRelay]
   );
 
   const sendArenaConfig = useCallback((gameMode: GameMode, format: ShootFormat) => {
-    safeWsSend(wsRef.current, { type: 'arena:config', gameMode, format });
-  }, [safeWsSend]);
+    sendRelay({ type: 'arena:config', gameMode, format });
+  }, [sendRelay]);
 
   const sendArenaShoot = useCallback(
     (payload: {
@@ -1269,41 +1822,41 @@ export function useSquadConnection(): SquadConnectionState {
       hitPlayerId: string | null;
       headshot: boolean;
     }) => {
-      safeWsSend(wsRef.current, {
+      sendRelay({
         type: 'arena:shoot',
         ...payload,
         shooterName: currentNameRef.current,
       });
     },
-    [safeWsSend]
+    [sendRelay]
   );
 
   const sendArenaWeapon = useCallback((weapon: WeaponId) => {
-    safeWsSend(wsRef.current, { type: 'arena:weapon', weapon });
-  }, [safeWsSend]);
+    sendRelay({ type: 'arena:weapon', weapon });
+  }, [sendRelay]);
 
   const sendArenaRespawn = useCallback((x: number, y: number, z: number) => {
-    safeWsSend(wsRef.current, { type: 'arena:respawn', x, y, z });
-  }, [safeWsSend]);
+    sendRelay({ type: 'arena:respawn', x, y, z });
+  }, [sendRelay]);
 
   const sendArenaReset = useCallback(() => {
-    safeWsSend(wsRef.current, { type: 'arena:reset' });
-  }, [safeWsSend]);
+    sendRelay({ type: 'arena:reset' });
+  }, [sendRelay]);
 
   const sendRondaEvent = useCallback((payload: Record<string, unknown>) => {
-    safeWsSend(wsRef.current, {
+    sendRelay({
       type: 'ronda:event',
       ...payload,
       senderName: currentNameRef.current,
     });
-  }, [safeWsSend]);
+  }, [sendRelay]);
 
   const sendVoiceState = useCallback(
     (speakingLevel: number, muted: boolean, character: CharacterId) => {
       currentCharRef.current = character;
-      safeWsSend(wsRef.current, { type: 'member:update', speakingLevel, muted, character });
+      sendRelay({ type: 'member:update', speakingLevel, muted, character });
     },
-    [safeWsSend]
+    [sendRelay]
   );
 
   const sendEchoCollected = useCallback(
@@ -1356,6 +1909,8 @@ export function useSquadConnection(): SquadConnectionState {
     wsConnected,
     memberId: user?.uid ?? null,
     roomCode,
+    roomHostId,
+    isRoomHost: Boolean(roomHostId && user?.uid && roomHostId === user.uid),
     isPublicRoom,
     roomLevelId,
     roomGameMode,
