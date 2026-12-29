@@ -110,6 +110,46 @@ describe('Moroccan Ronda Engine', () => {
     assert.equal(afterMissa.scores[0], 1);
   });
 
+  it('response chain: captured owner answers same rank for +5, capturer counters for +10', () => {
+    const base = createNewRondaGame({ mode: '1v1', localName: 'You' });
+    const forced = {
+      ...base,
+      currentTurnIndex: 0,
+      table: [] as RondaCardData[],
+      tableOwners: {},
+      responseChain: null,
+      scores: [0, 0] as [number, number],
+      esteRank: null,
+      esteOwnerPlayerId: null,
+      esteChainCount: 0,
+      players: [
+        { ...base.players[0], hand: [card('oros', 5), card('espadas', 5), card('copas', 1)], captured: [] },
+        { ...base.players[1], hand: [card('copas', 5), card('bastos', 5), card('oros', 3)], captured: [] },
+      ],
+    };
+    // P0 drops 5, P1 captures it. P0 still holds a 5 -> response owed (+5).
+    const afterDrop = playRondaCard(forced, 'oros-5');
+    const afterCapture = playRondaCard(afterDrop, 'copas-5');
+    assert.equal(afterCapture.responseChain?.level, 1);
+    assert.equal(afterCapture.responseChain?.responderIdx, 0);
+    assert.equal(afterCapture.currentTurnIndex, 0);
+    const scoreBeforeResponse = afterCapture.scores[0];
+    // P0 answers with the other 5 -> steals copas-5 back (+3 bonus, 5 total for the hit)
+    const afterResponse = playRondaCard(afterCapture, 'espadas-5');
+    assert.ok(afterResponse.players[0].captured.some((c) => c.id === 'copas-5'));
+    assert.ok(!afterResponse.players[1].captured.some((c) => c.id === 'copas-5'));
+    assert.equal(afterResponse.scores[0] - scoreBeforeResponse, 3);
+    // P1 still holds a 5 -> counter-response owed (+10 total for the hit)
+    assert.equal(afterResponse.responseChain?.level, 2);
+    assert.equal(afterResponse.responseChain?.responderIdx, 1);
+    assert.equal(afterResponse.currentTurnIndex, 1);
+    const scoreBeforeCounter = afterResponse.scores[1];
+    const afterCounter = playRondaCard(afterResponse, 'bastos-5');
+    assert.ok(afterCounter.players[1].captured.some((c) => c.id === 'espadas-5'));
+    assert.equal(afterCounter.scores[1] - scoreBeforeCounter, 8);
+    assert.equal(afterCounter.responseChain, null);
+  });
+
   it('bot prioritizes Este slaps and Missa sweeps over plain discards', () => {
     const base = createNewRondaGame({ mode: '1v1', difficulty: 'sharp' });
     const botState = {

@@ -76,6 +76,17 @@ export interface RondaCallout {
   ts: number;
 }
 
+export interface RondaResponseChain {
+  rank: RondaRank;
+  /** 1 = first response (+5 total), 2+ = counter-response (+10 total) */
+  level: number;
+  /** Seat forced to play next to answer the capture */
+  responderIdx: number;
+  /** The capturing card to steal back from the capturer's pile */
+  targetCardId: string;
+  targetPlayerIdx: number;
+}
+
 export interface RondaLastPlay {
   playerId: string;
   playerName: string;
@@ -106,6 +117,11 @@ export interface RondaGameState {
   esteRank: RondaRank | null;
   esteOwnerPlayerId: string | null;
   esteChainCount: number;
+  /** cardId -> playerId for cards currently on the table (response-chain tracking) */
+  tableOwners: Record<string, string>;
+  /** Active capture-response chain: the captured card's owner may answer
+   *  immediately with the same rank (+5), and the capturer may counter (+10). */
+  responseChain: RondaResponseChain | null;
   callouts: RondaCallout[];
   lastPlay: RondaLastPlay | null;
   winnerTeam: 0 | 1 | null;
@@ -402,6 +418,8 @@ export function startRondaRound(
     esteRank: null,
     esteOwnerPlayerId: null,
     esteChainCount: 0,
+    tableOwners: {},
+    responseChain: null,
     callouts: declRes.callouts,
     lastPlay: null,
     winnerTeam: null,
@@ -459,7 +477,12 @@ export function playRondaCard(state: RondaGameState, cardId: string): RondaGameS
   const newCallouts: RondaCallout[] = [];
   const totals = { ...state.playerCalloutTotals };
 
-  const captured = findCapturedCards(played, table);
+  let captured = findCapturedCards(played, table);
+  const chain = state.responseChain;
+  const isResponseTurn = !!chain && chain.responderIdx === pIdx;
+  let responseChainNext: RondaResponseChain | null = null;
+  let nextTurnIndex = (pIdx + 1) % players.length;
+  let tableOwners: Record<string, string> = { ...(state.tableOwners ?? {}) };
   let lastCaptureTeam = state.lastCaptureTeam;
   let lastCapturePlayerId = state.lastCapturePlayerId;
   let esteRank: RondaRank | null = null;
@@ -469,12 +492,58 @@ export function playRondaCard(state: RondaGameState, cardId: string): RondaGameS
   let wasMissa = false;
   let droppedForEste = false;
 
+  // RESPONSE CAPTURE (الرد): the forced responder played the same rank as
+  // the card that was captured from them — steal the capturer's card back
+  // from their pile. First response totals +5, counter-response +10.
+  let responseCapture = false;
+  if (isResponseTurn && chain && played.rank === chain.rank) {
+    const targetPlayer = players[chain.targetPlayerIdx];
+    const targetIdx = targetPlayer
+      ? targetPlayer.captured.findIndex((c) => c.id === chain.targetCardId)
+      : -1;
+    if (targetPlayer && targetIdx >= 0) {
+      responseCapture = true;
+      const [targetCard] = targetPlayer.captured.splice(targetIdx, 1);
+      actor.captured.push(played, targetCard);
+      captured = [targetCard];
+      lastCaptureTeam = actor.team;
+      lastCapturePlayerId = actor.id;
+      const targetTotal = chain.level >= 2 ? 10 : 5;
+      const bonusPts = Math.max(0, targetTotal - 2);
+      scores[actor.team] += bonusPts;
+      newCallouts.push({
+        id: nextCalloutId(),
+        kind: 'chain',
+        title: chain.level >= 2 ? 'COUNTER +10!' : 'RESPONSE +5!',
+        subtitle: `${actor.name} answered rank ${played.rank} (+${targetTotal})`,
+        team: actor.team,
+        points: targetTotal,
+        ts: Date.now(),
+      });
+      if (targetPlayer.hand.some((c) => c.rank === chain.rank)) {
+        responseChainNext = {
+          rank: chain.rank,
+          level: chain.level + 1,
+          responderIdx: chain.targetPlayerIdx,
+          targetCardId: played.id,
+          targetPlayerIdx: pIdx,
+        };
+        nextTurnIndex = chain.targetPlayerIdx;
+      }
+    }
+  }
+
   const isLastCardOfDeck =
     state.deck.length === 0 && players.every((p) => p.hand.length === 0);
 
-  if (captured.length > 0) {
+  if (responseCapture) {
+    // Response steal-back resolved above; table and Este state untouched.
+  } else if (captured.length > 0) {
     const capIds = new Set(captured.map((c) => c.id));
     table = table.filter((c) => !capIds.has(c.id));
+    captured.forEach((c) => {
+      delete tableOwners[c.id];
+    });
     actor.captured.push(played, ...captured);
     lastCaptureTeam = actor.team;
     lastCapturePlayerId = actor.id;
@@ -531,9 +600,33 @@ export function playRondaCard(state: RondaGameState, cardId: string): RondaGameS
         ts: Date.now(),
       });
     }
+
+    // Start a RESPONSE chain: if the owner of the matched card still holds
+    // the same rank, they get the very next play to capture it back (+5),
+    // and the capturer may counter (+10) if they also hold the rank.
+    const matchedOwnerId = (state.tableOwners ?? {})[captured[0].id];
+    const matchedOwnerIdx = matchedOwnerId
+      ? players.findIndex((pl) => pl.id === matchedOwnerId)
+      : -1;
+    if (
+      matchedOwnerIdx >= 0 &&
+      matchedOwnerIdx !== pIdx &&
+      players[matchedOwnerIdx].team !== actor.team &&
+      players[matchedOwnerIdx].hand.some((c) => c.rank === played.rank)
+    ) {
+      responseChainNext = {
+        rank: played.rank,
+        level: 1,
+        responderIdx: matchedOwnerIdx,
+        targetCardId: played.id,
+        targetPlayerIdx: pIdx,
+      };
+      nextTurnIndex = matchedOwnerIdx;
+    }
   } else {
     // Card stays on table — eligible for opponent's Este on the very next turn!
     table.push(played);
+    tableOwners[played.id] = actor.id;
     esteRank = played.rank;
     esteOwnerPlayerId = actor.id;
     esteChainCount = 0;
@@ -573,6 +666,7 @@ export function playRondaCard(state: RondaGameState, cardId: string): RondaGameS
         const winner = players.find((p) => p.id === lastCapturePlayerId) || players[0];
         winner.captured.push(...table);
         table = [];
+        tableOwners = {};
       }
       const c0 = players
         .filter((p) => p.team === 0)
@@ -630,12 +724,14 @@ export function playRondaCard(state: RondaGameState, cardId: string): RondaGameS
     players,
     scores,
     dealNumber,
-    currentTurnIndex: (pIdx + 1) % players.length,
+    currentTurnIndex: nextTurnIndex,
     lastCaptureTeam,
     lastCapturePlayerId,
     esteRank,
     esteOwnerPlayerId,
     esteChainCount,
+    tableOwners,
+    responseChain: responseChainNext,
     callouts: [...newCallouts, ...state.callouts].slice(0, 6),
     lastPlay: {
       playerId: actor.id,
@@ -659,6 +755,10 @@ export function playRondaCard(state: RondaGameState, cardId: string): RondaGameS
 export function chooseBotCardId(state: RondaGameState): string | null {
   const bot = state.players[state.currentTurnIndex];
   if (!bot || bot.hand.length === 0) return null;
+  if (state.responseChain && state.responseChain.responderIdx === state.currentTurnIndex) {
+    const responseCard = bot.hand.find((c) => c.rank === state.responseChain!.rank);
+    if (responseCard) return responseCard.id;
+  }
   if (state.difficulty === 'easy') {
     const captureMove = bot.hand.find((c) => findCapturedCards(c, state.table).length > 0);
     return (captureMove || bot.hand[0]).id;

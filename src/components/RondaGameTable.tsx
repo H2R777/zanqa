@@ -227,7 +227,7 @@ export function RondaGameTable({
     zanqaAudio.cardDeal();
   }, [game.roundNumber, game.dealNumber]);
 
-  // Automatic smart bot turn driver — the AI waits ~1.5s after the previous play
+  // Automatic smart bot turn driver — the AI waits ~2s after the previous play
   // (once card assets finish preloading) so its move reads clearly, never instant.
   useEffect(() => {
     if (!assetsReady || game.phase !== 'playing') return;
@@ -249,7 +249,7 @@ export function RondaGameTable({
         else zanqaAudio.cardSlap();
         return next;
       });
-    }, 1500);
+    }, 2000);
     return () => clearTimeout(t);
   }, [assetsReady, game.phase, game.currentTurnIndex, game.dealNumber, game.roundNumber, syncActive, localSeatIndex]);
 
@@ -715,6 +715,14 @@ export function RondaGameTable({
                 'Match a table card to capture it and every consecutive higher rank (7 → 10 → 11 → 12)'
               )}
             </p>
+            {game.responseChain &&
+              game.responseChain.responderIdx === localSeatIndex &&
+              game.phase === 'playing' && (
+                <p className="text-[11px] font-black uppercase tracking-wider text-[#160e05] bg-amber-400 rounded-full px-3 py-1 shadow-[0_0_16px_rgba(251,191,36,0.5)]">
+                  Response! Play rank {game.responseChain.rank} to capture back (+
+                  {game.responseChain.level >= 2 ? 10 : 5})
+                </p>
+              )}
           </div>
 
           {/* Right Seat (2v2 only) */}
