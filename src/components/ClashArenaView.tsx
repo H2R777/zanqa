@@ -15,6 +15,7 @@ import {
   Play,
   RotateCcw,
   SlidersHorizontal,
+  Snowflake,
   Users,
   Volume2,
   VolumeX,
@@ -46,6 +47,11 @@ import {
   createClashArenaMap,
   createClashPlayer,
   cycleSpectateTargetId,
+  ICE_WALL_HEIGHT,
+  ICE_WALL_MAX_PER_PLAYER,
+  ICE_WALL_THICKNESS,
+  ICE_WALL_WIDTH,
+  type IceWallBlock,
   isSquadEliminationFormat,
   pickRespawnPoint,
   pickSpectateTargetId,
@@ -302,6 +308,10 @@ export function ClashArenaView({
   const localWeaponSwapRef = useRef<((w: WeaponId) => void) | null>(null);
   const spawnTracerRef = useRef<((ox: number, oy: number, oz: number, hx: number, hy: number, hz: number, color: number) => void) | null>(null);
   const spawnSparksRef = useRef<((x: number, y: number, z: number, color: number, count?: number) => void) | null>(null);
+  const iceWallsRef = useRef<IceWallBlock[]>([]);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const iceMeshesRef = useRef(new Map<string, THREE.Mesh>());
+  const placeIceWallRef = useRef<((id: string, ownerId: string, x: number, y: number, z: number, yaw: number) => void) | null>(null);
   const squadRef = useRef(squad);
   squadRef.current = squad;
   const micLevelRef = useRef(0);
@@ -322,6 +332,7 @@ export function ClashArenaView({
     jumpReleased: false,
     dashPressed: false,
     pushPressed: false,
+    icePressed: false,
     firePressed: false,
   });
   const joyVecRef = useRef({ x: 0, y: 0 });
@@ -518,6 +529,15 @@ export function ClashArenaView({
       }
     };
 
+    squad.onArenaIceRef.current = (evt) => {
+      placeIceWallRef.current?.(evt.iceId, evt.ownerId, evt.x, evt.y, evt.z, evt.yaw);
+    };
+    squad.onArenaIceClearRef.current = () => {
+      iceWallsRef.current = [];
+      iceMeshesRef.current.forEach((m) => { sceneRef.current?.remove(m); });
+      iceMeshesRef.current.clear();
+    };
+
     squad.onArenaRoundRef.current = (evt: ArenaRoundEvent) => {
       if (evt.kind === 'roundOver') {
         waitingRoundResetRef.current = true;
@@ -552,6 +572,8 @@ export function ClashArenaView({
       squad.onArenaHitRef.current = null;
       squad.onArenaRoundRef.current = null;
       squad.onRemotePushRef.current = null;
+      squad.onArenaIceRef.current = null;
+      squad.onArenaIceClearRef.current = null;
     };
   }, [squad.onArenaShotRef, squad.onArenaHitRef, squad.onArenaRoundRef, squad.onRemotePushRef, effectiveFormat, respawnLocalPlayer]);
 
@@ -571,6 +593,7 @@ export function ClashArenaView({
       else if (e.code === 'KeyQ') heldRef.current.ads = !heldRef.current.ads;
       else if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') edgesRef.current.dashPressed = true;
       else if (e.code === 'KeyF') edgesRef.current.pushPressed = true;
+      else if (e.code === 'KeyG') edgesRef.current.icePressed = true;
       else if (e.code === 'Digit1') switchWeapon('ak47');
       else if (e.code === 'Digit2') switchWeapon('ump45');
       else if (e.code === 'Digit3') switchWeapon('mp40');
@@ -636,6 +659,51 @@ export function ClashArenaView({
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored, false);
 
     const scene = new THREE.Scene();
+    sceneRef.current = scene;
+    const createIceMesh = (wall: IceWallBlock): THREE.Mesh => {
+      const geo = new THREE.BoxGeometry(ICE_WALL_WIDTH, ICE_WALL_HEIGHT, ICE_WALL_THICKNESS);
+      const mat = new THREE.MeshPhysicalMaterial({
+        color: 0x9fd8f0,
+        emissive: 0x1a5a80,
+        emissiveIntensity: 0.35,
+        transparent: true,
+        opacity: 0.72,
+        roughness: 0.15,
+        metalness: 0,
+        clearcoat: 0.6,
+        clearcoatRoughness: 0.4,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(wall.x, wall.y + ICE_WALL_HEIGHT / 2, wall.z);
+      mesh.rotation.y = wall.yaw;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    };
+    placeIceWallRef.current = (id: string, ownerId: string, x: number, y: number, z: number, yaw: number) => {
+      const scn = sceneRef.current;
+      if (!scn) return;
+      const base = { id, ownerId, x, y, z, yaw };
+      if (!iceWallsRef.current.some((w) => w.id === id)) {
+        iceWallsRef.current.push(base);
+      }
+      const existing = iceMeshesRef.current.get(id);
+      if (existing) {
+        existing.position.set(x, y + ICE_WALL_HEIGHT / 2, z);
+        existing.rotation.y = yaw;
+      } else {
+        const m = createIceMesh(base);
+        iceMeshesRef.current.set(id, m);
+        scn.add(m);
+      }
+      const mine = iceWallsRef.current.filter((w) => w.ownerId === ownerId);
+      while (mine.length > ICE_WALL_MAX_PER_PLAYER) {
+        const oldest = mine.shift()!;
+        iceWallsRef.current = iceWallsRef.current.filter((w) => w.id !== oldest.id);
+        const om = iceMeshesRef.current.get(oldest.id);
+        if (om) { scn.remove(om); iceMeshesRef.current.delete(oldest.id); }
+      }
+    };
     scene.fog = new THREE.FogExp2(0x523146, 0.0082);
 
     const camera = new THREE.PerspectiveCamera(
@@ -662,7 +730,12 @@ export function ClashArenaView({
     sun.position.copy(sunDir).multiplyScalar(55);
     if (profile.shadows) {
       sun.castShadow = true;
-      const sm = graphics.quality === 'high' && !isSwGl ? 2048 : 1024;
+      const sm =
+        graphics.quality === 'ultra' && !isSwGl
+          ? 4096
+          : graphics.quality === 'high' && !isSwGl
+            ? 2048
+            : 1024;
       sun.shadow.mapSize.set(sm, sm);
       sun.shadow.camera.near = 5;
       sun.shadow.camera.far = 140;
@@ -830,7 +903,7 @@ export function ClashArenaView({
         edgesRef.current.jumpReleased = false;
         edgesRef.current.dashPressed = false;
 
-        const stepRes = stepClashPlayer(p, input, arenaMap, dt);
+        const stepRes = stepClashPlayer(p, input, arenaMap, dt, iceWallsRef.current);
         if (stepRes.jumped) zanqaAudio.jump(false);
         if (stepRes.dashed) zanqaAudio.dash();
 
@@ -864,6 +937,35 @@ export function ClashArenaView({
           }
         }
 
+        // Ice wall (G key / HUD button) — FREE FIRE GLOO WALL: unlimited
+        // placements, but only 3 stay active; placing a 4th removes the oldest.
+        if (edgesRef.current.icePressed) {
+          edgesRef.current.icePressed = false;
+          if (p.alive && p.knockdownTimer <= 0) {
+            const myId = sq.memberId ?? 'local';
+            const yaw = p.yaw;
+            const fx = Math.sin(yaw);
+            const fz = Math.cos(yaw);
+            const wx = p.x + fx * 1.7;
+            const wz = p.z + fz * 1.7;
+            const wy = Math.max(0, Math.min(p.y, 3));
+            const clampedX = Math.max(-arenaMap.halfW + ICE_WALL_WIDTH / 2, Math.min(arenaMap.halfW - ICE_WALL_WIDTH / 2, wx));
+            const clampedZ = Math.max(-arenaMap.halfD + ICE_WALL_WIDTH / 2, Math.min(arenaMap.halfD - ICE_WALL_WIDTH / 2, wz));
+            const iceId = `ice-${myId}-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
+            iceWallsRef.current.push({ id: iceId, ownerId: myId, x: clampedX, y: wy, z: clampedZ, yaw });
+            const mine = iceWallsRef.current.filter((w) => w.ownerId === myId);
+            while (mine.length > ICE_WALL_MAX_PER_PLAYER) {
+              const oldest = mine.shift()!;
+              iceWallsRef.current = iceWallsRef.current.filter((w) => w.id !== oldest.id);
+              const om = iceMeshesRef.current.get(oldest.id);
+              if (om) { sceneRef.current?.remove(om); iceMeshesRef.current.delete(oldest.id); }
+            }
+            sq.sendArenaIce({ iceId, ownerId: myId, x: clampedX, y: wy, z: clampedZ, yaw });
+            placeIceWallRef.current?.(iceId, myId, clampedX, wy, clampedZ, yaw);
+            zanqaAudio.push(false);
+          }
+        }
+
         // Infinite-ammo rapid fire (hold left-click / Fire button, or quick single tap)
         const wantsFire = heldRef.current.fire || edgesRef.current.firePressed;
         if (p.alive && wantsFire && p.fireCooldown <= 0 && p.knockdownTimer <= 0) {
@@ -891,7 +993,7 @@ export function ClashArenaView({
             });
           }
 
-          const shot = resolveClashShot(p, arenaMap, targets, camYawRef.current, camPitchRef.current);
+          const shot = resolveClashShot(p, arenaMap, targets, camYawRef.current, camPitchRef.current, 0, iceWallsRef.current);
 
           // Spawn visual tracer from gun muzzle world position to exact impact point
           const muzzleWorld = new THREE.Vector3(shot.originX, shot.originY, shot.originZ);
@@ -1594,7 +1696,7 @@ export function ClashArenaView({
         <div className="pointer-events-none fixed bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-white/15 bg-black/55 px-3.5 py-1.5 text-[10px] font-bold tracking-wider text-white/85 backdrop-blur-sm whitespace-nowrap">
           {pointerLocked
             ? 'MOUSE AIM LOCKED · ESC TO RELEASE'
-            : 'PC · CLICK VIEW OR PRESS L: MOUSE AIM · WASD MOVE · CLICK FIRE · RIGHT-CLICK AIM · SPACE JUMP · SHIFT DASH'}
+            : 'PC · CLICK VIEW OR PRESS L: MOUSE AIM · WASD MOVE · CLICK FIRE · RIGHT-CLICK AIM · SPACE JUMP · SHIFT DASH · G ICE WALL'}
         </div>
       )}
 
@@ -2086,6 +2188,34 @@ export function ClashArenaView({
           <span className="text-[7px] font-mono-tabular opacity-80 mt-0.5">
             {pushReady ? '[F]' : `${hud.pushCooldown.toFixed(0)}s`}
           </span>
+        </button>
+
+        {/* ICE WALL */}
+        <button
+          type="button"
+          data-testid="clash-ice"
+          aria-label="Place ice wall (G)"
+          style={getControlStyle('ice')}
+          onPointerDown={(e) => {
+            if (editingHud) {
+              handleHudDragStart('ice', e);
+              return;
+            }
+            e.stopPropagation();
+            edgesRef.current.icePressed = true;
+          }}
+          onPointerMove={handleHudDragMove}
+          onPointerUp={handleHudDragEnd}
+          onPointerCancel={handleHudDragEnd}
+          className={`pointer-events-auto absolute w-11 h-11 sm:w-12 sm:h-12 rounded-full border flex flex-col items-center justify-center gap-0.5 active:scale-95 shadow-lg touch-none transition-colors bg-[#0a2e4a]/90 border-[#7dd3fc]/70 text-[#bae6fd] ${getEditRingClass('ice')}`}
+        >
+          {editingHud && (
+            <span className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 px-1 py-0.5 rounded bg-[#0f0a1c]/90 border border-white/20 text-[7px] font-mono-tabular uppercase text-[var(--color-neon-cyan)]">
+              {CLASH_HUD_LABELS.ice}
+            </span>
+          )}
+          <Snowflake className="w-4 h-4" />
+          <span className="text-[7px] font-mono-tabular opacity-80">ICE</span>
         </button>
 
         {/* ANALOG FIRE + AIM STICK */}

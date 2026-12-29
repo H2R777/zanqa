@@ -13,7 +13,10 @@ import {
   pickSpectateTargetId,
   rayIntersectAABB,
   resolveClashShot,
+  segmentIntersectsIceWall,
   stepClashPlayer,
+  ICE_WALL_HEIGHT,
+  type IceWallBlock,
 } from './clashArena';
 import {
   createClashCovers,
@@ -242,5 +245,72 @@ describe('Clash Shoot Arena', () => {
     assert.ok(cam.camX <= map.halfW - 0.7 + 0.01);
     assert.ok(cam.camZ <= map.halfD - 0.7 + 0.01);
     assert.ok(cam.camY >= 0.95);
+  });
+
+  it('ice wall blocks shots like cover and segment LOS check catches shots through it', () => {
+    const emptyMap = { halfW: 30, halfD: 30, wallHeight: 5, covers: [], spawns: [] };
+    const shooter = createClashPlayer(
+      { id: 's', team: 'A', x: -6, y: 0, z: 0, yaw: Math.PI / 2 },
+      'A',
+      'ak47'
+    );
+    const enemy = { id: 'e', x: 6, y: 0, z: 0, alive: true, team: 'B' as const };
+    const wall: IceWallBlock = { id: 'ice-1', ownerId: 'e', x: 0, y: 0, z: 0, yaw: Math.PI / 2 };
+
+    // Control: no wall -> enemy is hit
+    const clearShot = resolveClashShot(shooter, emptyMap, [enemy], Math.PI / 2, 0, 0.0001);
+    assert.equal(clearShot.hitPlayerId, 'e');
+
+    // Ice wall between shooter and enemy -> blocked, no damage
+    const blocked = resolveClashShot(shooter, emptyMap, [enemy], Math.PI / 2, 0, 0.0001, [wall]);
+    assert.equal(blocked.hitPlayerId, null);
+    assert.equal(blocked.hitCoverId, 'ice-1');
+    assert.equal(blocked.damage, 0);
+
+    // Host-side segment check: shot line through the wall is blocked,
+    // a parallel line beside the wall (width spans z -1.6..1.6) is not,
+    // and a shot that ends before the wall is not blocked.
+    assert.equal(segmentIntersectsIceWall(-6, 1.5, 0, 6, 1.3, 0, wall), true);
+    assert.equal(segmentIntersectsIceWall(-6, 1.5, 3, 6, 1.5, 3, wall), false);
+    assert.equal(segmentIntersectsIceWall(-6, 1.5, 0, -2, 1.5, 0, wall), false);
+  });
+
+  it('players collide with ice walls and can stand on top of them', () => {
+    const emptyMap = { halfW: 30, halfD: 30, wallHeight: 5, covers: [], spawns: [] };
+    const wall: IceWallBlock = { id: 'ice-1', ownerId: 'e', x: 0, y: 0, z: 0, yaw: Math.PI / 2 };
+    const walkInput = {
+      moveForward: 1,
+      moveRight: 0,
+      camYaw: Math.PI / 2,
+      camPitch: 0,
+      jumpHeld: false,
+      jumpJustPressed: false,
+      jumpJustReleased: false,
+      dashJustPressed: false,
+      crouchHeld: false,
+      adsHeld: false,
+      fireHeld: false,
+    };
+
+    // Walking into the wall from -X is stopped at its face (~-0.6)
+    const walker = createClashPlayer(
+      { id: 'w', team: 'A', x: -1.2, y: 0, z: 0, yaw: Math.PI / 2 },
+      'A',
+      'ak47'
+    );
+    for (let i = 0; i < 40; i++) stepClashPlayer(walker, walkInput, emptyMap, 0.04, [wall]);
+    assert.ok(walker.x <= -0.45, `Expected walker blocked by ice wall, got x=${walker.x}`);
+    assert.equal(walker.y, 0);
+
+    // Falling onto the wall lands on top and stays standing
+    const stander = createClashPlayer(
+      { id: 'st', team: 'A', x: 0, y: 3, z: 0, yaw: 0 },
+      'A',
+      'ak47'
+    );
+    const idleInput = { ...walkInput, moveForward: 0 };
+    for (let i = 0; i < 40; i++) stepClashPlayer(stander, idleInput, emptyMap, 0.04, [wall]);
+    assert.ok(Math.abs(stander.y - ICE_WALL_HEIGHT) < 0.05, `Expected standing on ice wall, got y=${stander.y}`);
+    assert.equal(stander.standingPlatformId, 'ice-1');
   });
 });

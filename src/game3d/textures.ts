@@ -87,7 +87,7 @@ export interface GameTextureSet {
 
 export function createGameTextures(
   maxAnisotropy = 4,
-  texSize: 128 | 256 = 256,
+  texSize: 128 | 256 | 512 = 256,
   includeNormalMaps = true
 ): GameTextureSet {
   const allTextures: THREE.Texture[] = [];

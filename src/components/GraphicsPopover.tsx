@@ -10,6 +10,7 @@ const QUALITY_OPTIONS: Array<{ id: GraphicsQuality; label: string }> = [
   { id: 'low', label: 'Low' },
   { id: 'medium', label: 'Medium' },
   { id: 'high', label: 'High' },
+  { id: 'ultra', label: 'MAX' },
 ];
 
 const FPS_OPTIONS: Array<{ id: FpsCap; label: string }> = [
@@ -25,7 +26,7 @@ export function GraphicsControls({ settings, onChange, compact = false }: Graphi
         <p className="text-[10px] font-mono-tabular uppercase tracking-wider text-[var(--color-sand-dim)] mb-1.5">
           Graphics Quality
         </p>
-        <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Graphics quality">
+        <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Graphics quality">
           {QUALITY_OPTIONS.map((opt) => {
             const active = settings.quality === opt.id;
             return (

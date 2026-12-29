@@ -6,6 +6,7 @@ export type ClashHudControlId =
   | 'crouch'
   | 'ads'
   | 'push'
+  | 'ice'
   | 'weapons';
 
 export type ClashHudPresetId = 'classic' | 'claw3' | 'leftHand';
@@ -42,6 +43,7 @@ export const CLASH_HUD_CONTROL_IDS: ClashHudControlId[] = [
   'crouch',
   'ads',
   'push',
+  'ice',
   'weapons',
 ];
 
@@ -53,6 +55,7 @@ export const CLASH_HUD_LABELS: Record<ClashHudControlId, string> = {
   crouch: 'Crouch',
   ads: 'ADS',
   push: 'Push',
+  ice: 'Ice',
   weapons: 'Guns',
 };
 
@@ -76,6 +79,7 @@ export function createClashHudPreset(preset: ClashHudPresetId): ClashHudLayoutSt
         crouch: { xPct: 92, yPct: 82, scale: 1.05, opacity: 0.95 },
         ads: { xPct: 80, yPct: 60, scale: 1.04, opacity: 0.95 },
         push: { xPct: 78, yPct: 82, scale: 1, opacity: 0.94 },
+        ice: { xPct: 86, yPct: 70, scale: 1, opacity: 0.96 },
         weapons: { xPct: 48, yPct: 90, scale: 0.96, opacity: 0.96 },
       },
     };
@@ -94,6 +98,7 @@ export function createClashHudPreset(preset: ClashHudPresetId): ClashHudLayoutSt
         crouch: { xPct: 5.5, yPct: 84, scale: 1, opacity: 0.94 },
         ads: { xPct: 23.5, yPct: 62, scale: 1, opacity: 0.94 },
         push: { xPct: 26, yPct: 84, scale: 1, opacity: 0.94 },
+        ice: { xPct: 16, yPct: 70, scale: 1, opacity: 0.96 },
         weapons: { xPct: 54, yPct: 90, scale: 0.96, opacity: 0.96 },
       },
     };
@@ -112,6 +117,7 @@ export function createClashHudPreset(preset: ClashHudPresetId): ClashHudLayoutSt
       crouch: { xPct: 94.5, yPct: 84, scale: 1, opacity: 0.94 },
       ads: { xPct: 76.5, yPct: 62, scale: 1, opacity: 0.94 },
       push: { xPct: 74, yPct: 84, scale: 1, opacity: 0.94 },
+        ice: { xPct: 90, yPct: 72, scale: 1, opacity: 0.96 },
       weapons: { xPct: 47, yPct: 90, scale: 0.96, opacity: 0.96 },
     },
   };

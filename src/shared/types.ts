@@ -331,6 +331,16 @@ export interface ArenaShotEvent {
   ts: number;
 }
 
+/** Player-placed ice wall (Gloo Wall) replication event. */
+export interface ArenaIceEvent {
+  iceId: string;
+  ownerId: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
 export interface ArenaHitEvent {
   eventId: string;
   attackerId: string;

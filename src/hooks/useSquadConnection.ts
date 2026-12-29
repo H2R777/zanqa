@@ -20,6 +20,7 @@ import {
 } from 'firebase/firestore';
 import type { MutableRefObject } from 'react';
 import {
+  ArenaIceEvent,
   ArenaHitEvent,
   ArenaRoundEvent,
   ArenaScoreboardState,
@@ -39,6 +40,11 @@ import {
   getShootFormatMeta,
   getWeaponById,
 } from '../shared/types';
+import {
+  ICE_WALL_MAX_PER_PLAYER,
+  segmentIntersectsIceWall,
+  type IceWallBlock,
+} from '../game/clashArena';
 import {
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
@@ -84,6 +90,8 @@ export interface SquadConnectionState {
   remoteStatesRef: MutableRefObject<Map<string, PlayerSyncPacket>>;
   onRemotePushRef: MutableRefObject<((evt: PushEventPayload) => void) | null>;
   onArenaShotRef: MutableRefObject<((evt: ArenaShotEvent) => void) | null>;
+  onArenaIceRef: MutableRefObject<((evt: ArenaIceEvent) => void) | null>;
+  onArenaIceClearRef: MutableRefObject<(() => void) | null>;
   onArenaHitRef: MutableRefObject<((evt: ArenaHitEvent) => void) | null>;
   onArenaRoundRef: MutableRefObject<((evt: ArenaRoundEvent) => void) | null>;
   onRondaEventRef: MutableRefObject<((evt: Record<string, unknown>) => void) | null>;
@@ -165,6 +173,7 @@ export interface SquadConnectionState {
   sendArenaWeapon: (weapon: WeaponId) => void;
   sendArenaRespawn: (x: number, y: number, z: number) => void;
   sendArenaReset: () => void;
+  sendArenaIce: (wall: ArenaIceEvent) => void;
   sendVoiceState: (speakingLevel: number, muted: boolean, character: CharacterId) => void;
   sendEchoCollected: (echoId: string) => void;
   sendMatchReset: () => void;
@@ -287,6 +296,9 @@ export function useSquadConnection(): SquadConnectionState {
   const onRemotePushRef = useRef<((evt: PushEventPayload) => void) | null>(null);
   const onArenaShotRef = useRef<((evt: ArenaShotEvent) => void) | null>(null);
   const onArenaHitRef = useRef<((evt: ArenaHitEvent) => void) | null>(null);
+  const onArenaIceRef = useRef<((evt: ArenaIceEvent) => void) | null>(null);
+  const onArenaIceClearRef = useRef<(() => void) | null>(null);
+  const hostIceWallsRef = useRef(new Map<string, IceWallBlock>());
   const onArenaRoundRef = useRef<((evt: ArenaRoundEvent) => void) | null>(null);
   const onRondaEventRef = useRef<((evt: Record<string, unknown>) => void) | null>(null);
   const realtimeChannelRef = useRef<RealtimeChannel | null>(null);
@@ -762,7 +774,18 @@ export function useSquadConnection(): SquadConnectionState {
         const dist = targetPkt
           ? Math.min(Math.hypot(targetPkt.x - originX, targetPkt.z - originZ), hitDist)
           : hitDist;
-        if (!target.alive || friendly || dist > weapon.range) {
+        const blockedByIce = [...hostIceWallsRef.current.values()].some((w) =>
+          segmentIntersectsIceWall(
+            originX,
+            originY,
+            originZ,
+            Number(msg.hitX ?? originX),
+            Number(msg.hitY ?? originY),
+            Number(msg.hitZ ?? originZ),
+            w
+          )
+        );
+        if (!target.alive || friendly || dist > weapon.range || blockedByIce) {
           hitPlayerId = null;
         } else {
           damage = headshot ? weapon.headshotDamage : weapon.damage;
@@ -850,6 +873,32 @@ export function useSquadConnection(): SquadConnectionState {
     [broadcastHostScoreboard, broadcastMesh, ensureHostPlayer, hostEnsureAllPlayers]
   );
 
+  const hostPlaceIce = useCallback(
+    (msg: Record<string, unknown>) => {
+      const iceId = typeof msg.iceId === 'string' ? msg.iceId : '';
+      const ownerId = typeof msg.ownerId === 'string' ? msg.ownerId : '';
+      const x = Number(msg.x);
+      const y = Number(msg.y ?? 0);
+      const z = Number(msg.z);
+      const yaw = Number(msg.yaw ?? 0);
+      if (!iceId || !ownerId || !Number.isFinite(x) || !Number.isFinite(z)) return;
+      const walls = hostIceWallsRef.current;
+      if (!walls.has(iceId)) {
+        walls.set(iceId, { id: iceId, ownerId, x, y, z, yaw });
+        const mine = [...walls.entries()].filter(([, w]) => w.ownerId === ownerId);
+        while (mine.length > ICE_WALL_MAX_PER_PLAYER) {
+          const [oldId] = mine.shift()!;
+          walls.delete(oldId);
+        }
+      }
+      const myId = auth.currentUser?.uid ?? '';
+      const ev = { type: 'arena:ice', iceId, ownerId, x, y, z, yaw, _from: myId };
+      broadcastMesh(ev);
+      onArenaIceRef.current?.(ev as unknown as ArenaIceEvent);
+    },
+    [broadcastMesh]
+  );
+
   const hostResetArena = useCallback(() => {
     const st = hostArenaRef.current;
     st.format = roomShootFormatRef.current;
@@ -865,8 +914,10 @@ export function useSquadConnection(): SquadConnectionState {
       pl.kills = 0;
       pl.deaths = 0;
     }
+    hostIceWallsRef.current.clear();
+    broadcastMesh({ type: 'arena:ice-clear', _from: auth.currentUser?.uid ?? '' });
     broadcastHostScoreboard();
-  }, [broadcastHostScoreboard]);
+  }, [broadcastHostScoreboard, broadcastMesh]);
 
   const hostApplyConfig = useCallback(
     (msg: Record<string, unknown>) => {
@@ -970,6 +1021,19 @@ export function useSquadConnection(): SquadConnectionState {
 
       if (data.type === 'arena:hit') {
         onArenaHitRef.current?.(data as unknown as ArenaHitEvent);
+        return;
+      }
+
+      if (data.type === 'arena:ice') {
+        if (roomHostIdRef.current === myId && String(data._from || '') !== myId && String(data.ownerId || '') !== myId) {
+          hostPlaceIce(data);
+        }
+        onArenaIceRef.current?.(data as unknown as ArenaIceEvent);
+        return;
+      }
+
+      if (data.type === 'arena:ice-clear') {
+        onArenaIceClearRef.current?.();
         return;
       }
 
@@ -1090,7 +1154,7 @@ export function useSquadConnection(): SquadConnectionState {
         });
       }
     },
-    [broadcastMesh, broadcastHostScoreboard, ensureHostPlayer, hostApplyConfig, hostEnsureAllPlayers, hostProcessShoot, hostResetArena]
+    [broadcastMesh, broadcastHostScoreboard, ensureHostPlayer, hostApplyConfig, hostEnsureAllPlayers, hostPlaceIce, hostProcessShoot, hostResetArena]
   );
 
   useEffect(() => {
@@ -1118,11 +1182,12 @@ export function useSquadConnection(): SquadConnectionState {
       const myId = auth.currentUser?.uid ?? '';
       if (roomHostIdRef.current && roomHostIdRef.current === myId) {
         if (payload.type === 'arena:shoot') hostProcessShoot(mesh);
+        else if (payload.type === 'arena:ice') hostPlaceIce(mesh);
         else if (payload.type === 'arena:reset') hostResetArena();
         else if (payload.type === 'arena:config') hostApplyConfig(mesh);
       }
     },
-    [broadcastMesh, hostApplyConfig, hostProcessShoot, hostResetArena, toMeshPayload]
+    [broadcastMesh, hostApplyConfig, hostPlaceIce, hostProcessShoot, hostResetArena, toMeshPayload]
   );
 
 
@@ -1929,6 +1994,13 @@ export function useSquadConnection(): SquadConnectionState {
     sendRelay({ type: 'arena:reset' });
   }, [sendRelay]);
 
+  const sendArenaIce = useCallback(
+    (wall: ArenaIceEvent) => {
+      sendRelay({ type: 'arena:ice', ...wall });
+    },
+    [sendRelay]
+  );
+
   const sendRondaEvent = useCallback((payload: Record<string, unknown>) => {
     sendRelay({
       type: 'ronda:event',
@@ -2013,6 +2085,8 @@ export function useSquadConnection(): SquadConnectionState {
     onRemotePushRef,
     onArenaShotRef,
     onArenaHitRef,
+    onArenaIceRef,
+    onArenaIceClearRef,
     onArenaRoundRef,
     onRondaEventRef,
     joining,
@@ -2037,6 +2111,7 @@ export function useSquadConnection(): SquadConnectionState {
     sendArenaWeapon,
     sendArenaRespawn,
     sendArenaReset,
+    sendArenaIce,
     sendVoiceState,
     sendEchoCollected,
     sendMatchReset,

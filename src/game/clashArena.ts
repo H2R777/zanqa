@@ -73,6 +73,86 @@ export interface ClashArenaMap {
   spawns: SpawnPoint[];
 }
 
+/** Free-Fire-style ice wall (Gloo Wall): player-placed cover block. */
+export interface IceWallBlock {
+  id: string;
+  ownerId: string;
+  /** Center footprint position (y = base/feet level where it was placed) */
+  x: number;
+  y: number;
+  z: number;
+  /** rotation.y convention: local +Z (thickness axis) aligns with the
+   *  placement facing direction (sin yaw, 0, cos yaw). */
+  yaw: number;
+}
+
+export const ICE_WALL_WIDTH = 3.2;
+export const ICE_WALL_HEIGHT = 2.4;
+export const ICE_WALL_THICKNESS = 0.35;
+export const ICE_WALL_MAX_PER_PLAYER = 3;
+
+function raySlabEntryT(
+  ox: number, oy: number, oz: number,
+  dx: number, dy: number, dz: number,
+  minX: number, minY: number, minZ: number,
+  maxX: number, maxY: number, maxZ: number,
+  maxT: number
+): number | null {
+  let tmin = 0;
+  let tmax = maxT;
+  const axes: Array<[number, number, number, number]> = [
+    [ox, dx, minX, maxX],
+    [oy, dy, minY, maxY],
+    [oz, dz, minZ, maxZ],
+  ];
+  for (const [o, d, lo, hi] of axes) {
+    if (Math.abs(d) < 1e-8) {
+      if (o < lo || o > hi) return null;
+    } else {
+      let t1 = (lo - o) / d;
+      let t2 = (hi - o) / d;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      tmin = Math.max(tmin, t1);
+      tmax = Math.min(tmax, t2);
+      if (tmin > tmax) return null;
+    }
+  }
+  return tmin;
+}
+
+function rayIntersectIceWall(
+  ox: number, oy: number, oz: number,
+  dx: number, dy: number, dz: number,
+  wall: IceWallBlock,
+  maxT: number
+): number | null {
+  const cos = Math.cos(wall.yaw);
+  const sin = Math.sin(wall.yaw);
+  const rx = ox - wall.x;
+  const rz = oz - wall.z;
+  const lox = rx * cos - rz * sin;
+  const loz = rx * sin + rz * cos;
+  const ldx = dx * cos - dz * sin;
+  const ldz = dx * sin + dz * cos;
+  const t = raySlabEntryT(
+    lox, oy, loz, ldx, dy, ldz,
+    -ICE_WALL_WIDTH / 2, wall.y, -ICE_WALL_THICKNESS / 2,
+    ICE_WALL_WIDTH / 2, wall.y + ICE_WALL_HEIGHT, ICE_WALL_THICKNESS / 2,
+    maxT
+  );
+  return t !== null && t > 0.05 ? t : null;
+}
+
+/** True when the shot segment origin->hit is blocked by an ice wall before reaching the hit point. */
+export function segmentIntersectsIceWall(
+  ox: number, oy: number, oz: number,
+  hx: number, hy: number, hz: number,
+  wall: IceWallBlock
+): boolean {
+  const t = rayIntersectIceWall(ox, oy, oz, hx - ox, hy - oy, hz - oz, wall, 1);
+  return t !== null && t < 0.98;
+}
+
 export interface ClashPlayerState extends Player3DState {
   team: TeamId;
   weapon: WeaponId;
@@ -325,7 +405,8 @@ export function resolveClashShot(
   targets: ClashTargetPlayer[],
   camYaw: number,
   camPitch: number,
-  spreadSeed = 0
+  spreadSeed = 0,
+  iceWalls: IceWallBlock[] = []
 ): HitScanResult {
   const def = getWeaponById(shooter.weapon);
   const eye = getEyePosition(shooter);
@@ -358,6 +439,16 @@ export function resolveClashShot(
       bestT = hit.t;
       hitCoverId = c.id;
       hitCoverKind = c.kind;
+    }
+  }
+
+  // Check player-placed ice walls (oriented boxes) blocking the shot
+  for (const w of iceWalls) {
+    const hit = rayIntersectIceWall(eye.x, eye.y, eye.z, dir.x, dir.y, dir.z, w, bestT);
+    if (hit !== null && hit < bestT) {
+      bestT = hit;
+      hitCoverId = w.id;
+      hitCoverKind = 'wall';
     }
   }
 
@@ -485,7 +576,8 @@ export function stepClashPlayer(
   player: ClashPlayerState,
   input: ClashInput,
   map: ClashArenaMap,
-  rawDt: number
+  rawDt: number,
+  iceWalls: IceWallBlock[] = []
 ): StepClashResult {
   const dt = clampDt3D(rawDt);
   const out: StepClashResult = {
@@ -687,6 +779,58 @@ export function stepClashPlayer(
       player.z = prevZ >= c.z ? c.z + hz : c.z - hz;
       player.vz = 0;
     }
+  }
+
+  // Collide with ice walls (oriented boxes): stand on top, else push out horizontally
+  for (const w of iceWalls) {
+    const topY = w.y + ICE_WALL_HEIGHT;
+    if (player.vy <= 0 && prevY >= topY - 0.38 && player.y <= topY) {
+      const cos0 = Math.cos(w.yaw);
+      const sin0 = Math.sin(w.yaw);
+      const ddx = player.x - w.x;
+      const ddz = player.z - w.z;
+      const llx = ddx * cos0 - ddz * sin0;
+      const llz = ddx * sin0 + ddz * cos0;
+      if (Math.abs(llx) < ICE_WALL_WIDTH / 2 + PLAYER3D_RADIUS && Math.abs(llz) < ICE_WALL_THICKNESS / 2 + PLAYER3D_RADIUS) {
+        player.y = topY;
+        player.vy = 0;
+        player.onGround = true;
+        player.standingPlatformId = w.id;
+        if (!wasOnGround) out.landed = true;
+        continue;
+      }
+    }
+    if (player.y >= topY - 0.1 || player.y + bodyH <= w.y + 0.08) continue;
+    const cos = Math.cos(w.yaw);
+    const sin = Math.sin(w.yaw);
+    const dx = player.x - w.x;
+    const dz = player.z - w.z;
+    let lx = dx * cos - dz * sin;
+    let lz = dx * sin + dz * cos;
+    const hx = ICE_WALL_WIDTH / 2 + PLAYER3D_RADIUS;
+    const hz = ICE_WALL_THICKNESS / 2 + PLAYER3D_RADIUS;
+    if (Math.abs(lx) >= hx || Math.abs(lz) >= hz) continue;
+    const penX = hx - Math.abs(lx);
+    const penZ = hz - Math.abs(lz);
+    let lvx = player.vx * cos - player.vz * sin;
+    let lvz = player.vx * sin + player.vz * cos;
+    if (penX < penZ) {
+      const pdx = prevX - w.x;
+      const pdz = prevZ - w.z;
+      const plx = pdx * cos - pdz * sin;
+      lx = plx >= 0 ? hx : -hx;
+      lvx = 0;
+    } else {
+      const pdx = prevX - w.x;
+      const pdz = prevZ - w.z;
+      const plz = pdx * sin + pdz * cos;
+      lz = plz >= 0 ? hz : -hz;
+      lvz = 0;
+    }
+    player.x = w.x + lx * cos + lz * sin;
+    player.z = w.z - lx * sin + lz * cos;
+    player.vx = lvx * cos + lvz * sin;
+    player.vz = -lvx * sin + lvz * cos;
   }
 
   const finalSpeed = Math.hypot(player.vx, player.vz);

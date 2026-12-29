@@ -1,4 +1,4 @@
-export type GraphicsQuality = 'low' | 'medium' | 'high';
+export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
 export type FpsCap = 30 | 60 | 0; // 0 = uncapped (display refresh)
 
 export interface GraphicsSettings {
@@ -9,9 +9,9 @@ export interface GraphicsSettings {
 export interface QualityProfile {
   maxPixelRatio: number;
   shadows: boolean;
-  shadowMapSize: 512 | 1024 | 2048;
+  shadowMapSize: 512 | 1024 | 2048 | 4096;
   bloom: boolean;
-  textureSize: 128 | 256;
+  textureSize: 128 | 256 | 512;
   anisotropy: number;
   normalMaps: boolean;
   propDensity: 'low' | 'medium' | 'high';
@@ -51,6 +51,18 @@ export function getQualityProfile(quality: GraphicsQuality): QualityProfile {
         propDensity: 'medium',
         antialias: true,
       };
+    case 'ultra':
+      return {
+        maxPixelRatio: 2.0,
+        shadows: true,
+        shadowMapSize: 4096,
+        bloom: true,
+        textureSize: 512,
+        anisotropy: 16,
+        normalMaps: true,
+        propDensity: 'high',
+        antialias: true,
+      };
     case 'high':
     default:
       return {
@@ -74,7 +86,10 @@ export function loadGraphicsSettings(): GraphicsSettings {
     if (!raw) return DEFAULT_GRAPHICS_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<GraphicsSettings>;
     const quality: GraphicsQuality =
-      parsed.quality === 'low' || parsed.quality === 'medium' || parsed.quality === 'high'
+      parsed.quality === 'low' ||
+      parsed.quality === 'medium' ||
+      parsed.quality === 'high' ||
+      parsed.quality === 'ultra'
         ? parsed.quality
         : 'high';
     const fpsCap: FpsCap =
