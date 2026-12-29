@@ -414,6 +414,7 @@ export interface PlayerSyncPacket {
   kills?: number;
   deaths?: number;
   crouching?: boolean;
+  ads?: boolean;
 }
 
 export interface PushEventPayload {

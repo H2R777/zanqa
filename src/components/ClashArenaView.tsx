@@ -350,6 +350,7 @@ export function ClashArenaView({
     onGround: true,
     moving: false,
     weapon: initialWeapon,
+    ads: false,
   });
   const seenShotIdsRef = useRef<Set<string>>(new Set());
   const seenPushIdsRef = useRef<Set<string>>(new Set());
@@ -1171,6 +1172,7 @@ export function ClashArenaView({
           yaw: p.yaw,
           animState: p.animState,
           shootTimer: p.shootAnimTimer,
+          ads: p.ads,
           pushTimer: p.pushTimer,
           knockdownTimer: p.knockdownTimer,
           getupTimer: p.getupTimer,
@@ -1253,6 +1255,7 @@ export function ClashArenaView({
             yaw: interp.yaw,
             animState: showCorpse ? 'knockdown' : shootLeft > 0 ? 'shoot' : pkt.crouching ? 'crouch' : interp.animState,
             shootTimer: shootLeft,
+            ads: interp.ads,
             pushTimer: interp.pushAnimTimer,
             knockdownTimer: interp.knockdownTimer,
             getupTimer: interp.getupTimer,
@@ -1302,6 +1305,7 @@ export function ClashArenaView({
       const prevSync = prevSyncStateRef.current;
       const criticalStateChanged =
         prevSync.crouching !== p.crouching ||
+        prevSync.ads !== p.ads ||
         prevSync.alive !== p.alive ||
         prevSync.onGround !== p.onGround ||
         prevSync.weapon !== p.weapon ||
@@ -1314,6 +1318,7 @@ export function ClashArenaView({
           onGround: p.onGround,
           moving: isMovingNow,
           weapon: p.weapon,
+          ads: p.ads,
         };
         sq.sendMove3D({
           x: p.x,
@@ -1338,6 +1343,7 @@ export function ClashArenaView({
           kills: p.kills,
           deaths: p.deaths,
           crouching: p.crouching,
+          ads: p.ads,
         });
       }
 

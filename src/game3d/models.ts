@@ -165,6 +165,8 @@ export interface RunnerAnimInput {
   animState?: PlayerAnimState;
   /** Seconds remaining in the shoot animation window (drives weapon recoil punch). */
   shootTimer?: number;
+  /** True while aiming down sights — weapon raises to the aim pose. */
+  ads?: boolean;
   pushTimer?: number;
   knockdownTimer?: number;
   getupTimer?: number;
@@ -760,6 +762,12 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
 
   // Target joint angles
   let rollZ = 0;
+  let spineYaw = 0;
+  let wPosX = 0.32;
+  let wPosY = 0.37;
+  let wPosZ = 0.29;
+  let wRotZ = 0;
+  let wRotY = 0;
   let rollPosY = 0.92;
   let pelvisY = 0.02;
   let spineLean = 0;
@@ -917,14 +925,14 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
     tailSwing = 0.42;
   } else if (!a.onGround) {
     // Crisp airborne parkour pose (launch reach vs fall brace)
-    spineLean = rising ? -0.24 : 0.08;
-    pelvisY = rising ? 0.04 : -0.02;
-    hipL = rising ? 0.85 : 0.36;
-    hipR = rising ? -0.55 : -0.42;
-    kneeL = rising ? -1.1 : -0.75;
-    kneeR = rising ? -0.45 : -0.35;
-    shL = rising ? 0.95 : -0.45;
-    shR = rising ? -0.65 : 0.7;
+    spineLean = rising ? -0.28 : 0.14;
+    pelvisY = rising ? 0.05 : -0.02;
+    hipL = rising ? 0.95 : 0.5;
+    hipR = rising ? -0.6 : -0.58;
+    kneeL = rising ? -1.25 : -0.8;
+    kneeR = rising ? -0.5 : -0.4;
+    shL = rising ? 1.15 : -0.55;
+    shR = rising ? -0.7 : 0.85;
     elL = rising ? 0.8 : 0.35;
     elR = rising ? 0.55 : 0.4;
     headPitch = rising ? -0.1 : 0.12;
@@ -953,17 +961,19 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
     const c = a.runCycle;
     const stride = Math.sin(c);
     const bounce = Math.abs(Math.cos(c));
-    pelvisY = -0.03 + bounce * 0.095 * speedRatio;
-    spineLean = -0.16 - speedRatio * 0.24;
+    pelvisY = -0.04 + bounce * 0.11 * speedRatio;
+    rollZ = stride * 0.045 * speedRatio;
+    spineLean = -0.18 - speedRatio * 0.36;
+    spineYaw = stride * 0.16 * speedRatio;
     hipL = stride * 0.92 * speedRatio;
     hipR = -stride * 0.92 * speedRatio;
     kneeL = -Math.max(0.08, -stride * 1.15) * speedRatio - 0.12;
     kneeR = -Math.max(0.08, stride * 1.15) * speedRatio - 0.12;
-    shL = -stride * 0.98 * speedRatio;
-    shR = stride * 0.98 * speedRatio;
-    elL = 0.88 + Math.max(0, -stride) * 0.42;
-    elR = 0.88 + Math.max(0, stride) * 0.42;
-    headPitch = 0.12 * speedRatio;
+    shL = -stride * 1.15 * speedRatio - 0.05;
+    shR = stride * 1.15 * speedRatio - 0.05;
+    elL = 0.95 + Math.max(0, -stride) * 0.5;
+    elR = 0.95 + Math.max(0, stride) * 0.5;
+    headPitch = 0.05 * speedRatio;
     hoodFlap = 0.24 + speedRatio * 0.4 + bounce * 0.14;
     tailSwing = -0.25 - speedRatio * 0.5 + stride * 0.2;
   } else {
@@ -984,21 +994,70 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
     tailSwing = -0.12 + Math.sin(a.time * 2.2) * 0.06;
   }
 
-  // Override arm stance into Free Fire rifle-aim pose when holding a weapon
+  // Weapon handling like Free Fire: raised aim pose only when ADS/shooting,
+  // diagonal gun carry across the body while sprinting, relaxed ready
+  // carry otherwise. Pivot damps toward the pose so switches never pop.
   if (rig.hasWeapon && !isKnocked && !isGetup && !isPushing && !a.heroPose) {
-    // Free-Fire-style recoil punch: sharp kick out-and-back on every shot
+    const aiming = !!a.ads || isShooting || (a.shootTimer ?? 0) > 0;
+    const sprinting = speedRatio > 0.5 && a.onGround && !aiming;
+    const movingOrAir = speedRatio > 0.06 || !a.onGround;
+    // Recoil punch: sharp kick out-and-back on every shot
     const st = a.shootTimer ?? 0;
     const phase = st > 0 ? Math.max(0, Math.min(1, 1 - st / 0.14)) : 0;
     const recoil = phase > 0 ? Math.sin(phase * Math.PI) : isShooting ? 0.25 : 0;
-    const kick = recoil * 0.13;
-    shR = 1.38 + kick;
-    elR = 0.24 - recoil * 0.06;
-    shL = 1.16 + kick * 0.5;
-    elL = 0.72;
-    rig.weaponPivot.position.set(0.32 - recoil * 0.085, 0.37 + recoil * 0.035, 0.29);
-    rig.weaponPivot.rotation.z = recoil * 0.16;
+    if (aiming) {
+      const kick = recoil * 0.13;
+      shR = 1.38 + kick;
+      elR = 0.24 - recoil * 0.06;
+      shL = 1.16 + kick * 0.5;
+      elL = 0.72;
+      wPosX = 0.32 - recoil * 0.085;
+      wPosY = 0.37 + recoil * 0.035;
+      wPosZ = 0.29;
+      wRotZ = recoil * 0.16;
+      wRotY = 0;
+    } else if (sprinting) {
+      // Diagonal carry across the chest with a loose stride swing
+      const swing = Math.sin(a.runCycle);
+      shR = 0.62 + swing * 0.08;
+      elR = 0.55;
+      shL = 0.4 + swing * 0.1;
+      elL = 0.95;
+      wPosX = 0.2;
+      wPosY = 0.2 + Math.abs(Math.cos(a.runCycle)) * 0.02;
+      wPosZ = 0.3;
+      wRotZ = 0.55;
+      wRotY = -0.5;
+    } else if (movingOrAir) {
+      shR = 0.85;
+      elR = 0.4;
+      shL = 0.7;
+      elL = 0.85;
+      wPosX = 0.26;
+      wPosY = 0.28;
+      wPosZ = 0.29;
+      wRotZ = 0.3;
+      wRotY = -0.25;
+    } else {
+      // Idle ready carry: gun lowered, muzzle down-forward
+      shR = 0.5;
+      elR = 0.35;
+      shL = 0.32;
+      elL = 0.8;
+      wPosX = 0.22;
+      wPosY = 0.24;
+      wPosZ = 0.29;
+      wRotZ = 0.42;
+      wRotY = -0.35;
+    }
+    rig.weaponPivot.position.x = THREE.MathUtils.damp(rig.weaponPivot.position.x, wPosX, 16, safeDt);
+    rig.weaponPivot.position.y = THREE.MathUtils.damp(rig.weaponPivot.position.y, wPosY, 16, safeDt);
+    rig.weaponPivot.position.z = THREE.MathUtils.damp(rig.weaponPivot.position.z, wPosZ, 16, safeDt);
+    rig.weaponPivot.rotation.z = THREE.MathUtils.damp(rig.weaponPivot.rotation.z, wRotZ, 16, safeDt);
+    rig.weaponPivot.rotation.y = THREE.MathUtils.damp(rig.weaponPivot.rotation.y, wRotY, 16, safeDt);
   } else {
     rig.weaponPivot.rotation.z = 0;
+    rig.weaponPivot.rotation.y = 0;
   }
 
   // Apply directly for landing roll so 360° never rewinds awkwardly; damp everything else
@@ -1012,8 +1071,9 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
   const damp = isPushing ? 22 : isKnocked ? 18 : 14;
   rig.pelvisPivot.position.y = THREE.MathUtils.damp(rig.pelvisPivot.position.y, pelvisY, damp, safeDt);
   rig.spinePivot.rotation.z = THREE.MathUtils.damp(rig.spinePivot.rotation.z, spineLean, damp, safeDt);
+  rig.spinePivot.rotation.y = THREE.MathUtils.damp(rig.spinePivot.rotation.y, spineYaw, damp, safeDt);
   rig.headPivot.rotation.z = THREE.MathUtils.damp(rig.headPivot.rotation.z, headPitch, damp, safeDt);
-  const headYaw = a.heroPose ? 0.22 + Math.sin(a.time * 0.85) * 0.08 : 0;
+  const headYaw = a.heroPose ? 0.22 + Math.sin(a.time * 0.85) * 0.08 : -spineYaw * 0.72;
   rig.headPivot.rotation.y = THREE.MathUtils.damp(rig.headPivot.rotation.y, headYaw, 6, safeDt);
   rig.hipL.rotation.z = THREE.MathUtils.damp(rig.hipL.rotation.z, hipL, damp, safeDt);
   rig.hipR.rotation.z = THREE.MathUtils.damp(rig.hipR.rotation.z, hipR, damp, safeDt);

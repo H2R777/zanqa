@@ -149,6 +149,7 @@ export interface SquadConnectionState {
     kills?: number;
     deaths?: number;
     crouching?: boolean;
+    ads?: boolean;
   }) => void;
   sendPush: (payload: {
     targetId: string | null;
@@ -1914,6 +1915,7 @@ export function useSquadConnection(): SquadConnectionState {
       kills?: number;
       deaths?: number;
       crouching?: boolean;
+    ads?: boolean;
     }) => {
       sendRelay({
         type: 'player:move',
