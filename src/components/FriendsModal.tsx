@@ -43,6 +43,7 @@ export function FriendsModal({
   // Keep names/online status fresh while the panel is open.
   useEffect(() => {
     if (!open) return;
+    friends.retryLists();
     void friends.refreshProfiles();
     const t = setInterval(() => void friends.refreshProfiles(), 20000);
     return () => clearInterval(t);
@@ -194,6 +195,43 @@ export function FriendsModal({
               {feedback && <p className="text-[11px] text-amber-200/90">{feedback}</p>}
               {friends.listError && (
                 <p className="text-[11px] text-rose-300/90">{friends.listError}</p>
+              )}
+              {friends.rulesMissing && (
+                <div className="rounded-xl bg-amber-400/10 border border-amber-400/40 px-3.5 py-3 space-y-2">
+                  <p className="text-xs font-bold text-amber-200">
+                    One-time setup needed (about 1 minute):
+                  </p>
+                  <ol className="list-decimal ml-4 space-y-1 text-[11px] leading-relaxed text-amber-100/85">
+                    <li>
+                      Open{' '}
+                      <a
+                        href="https://console.firebase.google.com"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="underline font-bold"
+                      >
+                        console.firebase.google.com
+                      </a>{' '}
+                      → project <b>electric-dimension-htpdm</b>.
+                    </li>
+                    <li>
+                      Go to <b>Firestore Database</b> → <b>Rules</b> tab (pick the{' '}
+                      <b>ai-studio-zanqa…</b> database at the top if asked).
+                    </li>
+                    <li>
+                      Replace the rules with the contents of <b>firestore.rules</b> from the
+                      GitHub repo (<b>H2R777/zanqa</b>) and click <b>Publish</b>.
+                    </li>
+                    <li>Come back here and tap Retry — no redeploy needed.</li>
+                  </ol>
+                  <button
+                    type="button"
+                    onClick={() => friends.retryLists()}
+                    className="px-3 py-1.5 rounded-lg bg-amber-400 text-[#3a2a00] text-[11px] font-black hover:brightness-110"
+                  >
+                    Retry
+                  </button>
+                </div>
               )}
             </div>
 

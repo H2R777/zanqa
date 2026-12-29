@@ -69,6 +69,8 @@ export function useFriends(myUid: string | null) {
   const [rawList, setRawList] = useState<RawFriendship[]>([]);
   const [profiles, setProfiles] = useState<Map<string, FriendProfile>>(new Map());
   const [listError, setListError] = useState<string | null>(null);
+  const [rulesMissing, setRulesMissing] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
   const [busy, setBusy] = useState(false);
   const rawListRef = useRef<RawFriendship[]>([]);
   rawListRef.current = rawList;
@@ -83,9 +85,13 @@ export function useFriends(myUid: string | null) {
     const emit = () => setRawList([...byId.values()]);
     const onErr = (err: unknown) => {
       console.warn('[FRIENDS] subscription error:', err);
-      setListError(
-        'Friends list unavailable right now (check Firestore rules deployment).'
-      );
+      const code = (err as { code?: string })?.code ?? '';
+      if (code === 'permission-denied' || code === 'failed-precondition') {
+        setRulesMissing(true);
+        setListError(null);
+      } else {
+        setListError('Friends list unavailable right now. Please try again shortly.');
+      }
     };
     const addSnap = (snap: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => {
       snap.docs.forEach((d) => {
@@ -108,7 +114,7 @@ export function useFriends(myUid: string | null) {
       unsubA();
       unsubB();
     };
-  }, [myUid]);
+  }, [myUid, retryTick]);
 
   const refreshProfiles = useCallback(async () => {
     if (!myUid) return;
@@ -213,6 +219,11 @@ export function useFriends(myUid: string | null) {
         return '';
       } catch (err) {
         console.warn('[FRIENDS] add failed:', err);
+        const code = (err as { code?: string })?.code ?? '';
+        if (code === 'permission-denied' || code === 'failed-precondition') {
+          setRulesMissing(true);
+          return 'Friends are not enabled yet on the server (Firestore rules deployment needed — see below).';
+        }
         return 'Could not send friend request. Please try again.';
       } finally {
         setBusy(false);
@@ -251,10 +262,18 @@ export function useFriends(myUid: string | null) {
     }
   }, []);
 
+  const retryLists = useCallback(() => {
+    setRulesMissing(false);
+    setListError(null);
+    setRetryTick((t) => t + 1);
+  }, []);
+
   return {
     friendships,
     pendingIncoming,
     listError,
+    rulesMissing,
+    retryLists,
     busy,
     addFriendByAccountId,
     acceptFriend,
