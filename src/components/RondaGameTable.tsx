@@ -183,6 +183,26 @@ export function RondaGameTable({
   const topBot = game.players.length <= 2 ? seatAtOffset(1) : seatAtOffset(2);
   const leftBot = game.players.length > 2 ? seatAtOffset(1) : null;
   const rightBot = game.players.length > 3 ? seatAtOffset(3) : null;
+  // Newest played card: animate it flying in from the seat that played it so
+  // everyone sees exactly which card was placed on the table.
+  const lastPlayedCardId = game.lastPlay?.card.id ?? null;
+  const lastPlaySeatIdx = game.lastPlay
+    ? game.players.findIndex((pl) => pl.id === game.lastPlay!.playerId)
+    : -1;
+  const lastPlayOffset =
+    lastPlaySeatIdx >= 0
+      ? (lastPlaySeatIdx - localSeatIndex + game.players.length) % game.players.length
+      : 0;
+  const lastPlayEntryClass =
+    lastPlayOffset === 0
+      ? 'ronda-card-place-bottom'
+      : game.players.length <= 2
+        ? 'ronda-card-place-top'
+        : lastPlayOffset === 1
+          ? 'ronda-card-place-left'
+          : lastPlayOffset === 2
+            ? 'ronda-card-place-top'
+            : 'ronda-card-place-right';
 
   // Trigger flashy callout banners, particle burst, screen shake & SFX on new events
   useEffect(() => {
@@ -660,15 +680,22 @@ export function RondaGameTable({
                   Table Cleared — Ready!
                 </p>
               ) : (
-                game.table.map((c) => (
-                  <RondaCard
-                    key={c.id}
-                    card={c}
-                    size="md"
-                    className="ronda-card-enter"
-                    highlightEste={game.esteRank === c.rank}
-                  />
-                ))
+                game.table.map((c) => {
+                  const isNewest = c.id === lastPlayedCardId;
+                  return (
+                    <RondaCard
+                      key={c.id}
+                      card={c}
+                      size="md"
+                      className={
+                        isNewest
+                          ? `${lastPlayEntryClass} ring-2 ring-amber-300 shadow-[0_0_20px_rgba(251,191,36,0.55)]`
+                          : ''
+                      }
+                      highlightEste={game.esteRank === c.rank}
+                    />
+                  );
+                })
               )}
             </div>
 
