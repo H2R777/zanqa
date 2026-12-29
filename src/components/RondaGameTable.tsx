@@ -40,6 +40,22 @@ import { rondaSync, type RondaSyncSeat } from '../game/rondaSync';
 import { mulberry32, randomSeed } from '../lib/supabase';
 import { RondaCard } from './RondaCard';
 
+/** Compact fingerprint of everything visible in a RONDA state (cards, turn, scores). */
+function rondaFingerprint(st: RondaGameState): string {
+  return JSON.stringify([
+    st.roundNumber,
+    st.dealNumber,
+    st.phase,
+    st.dealerIndex,
+    st.currentTurnIndex,
+    st.scores,
+    st.table.map((c) => c.id),
+    st.players.map((pl) => pl.hand.map((c) => c.id)),
+    st.esteRank,
+    st.esteOwnerPlayerId,
+  ]);
+}
+
 interface RondaGameTableProps {
   mode: RondaMatchMode;
   targetScore: number;
@@ -124,6 +140,23 @@ export function RondaGameTable({
   const [preload, setPreload] = useState<CardPreloadProgress>(() => getCardPreloadSnapshot());
   const rewardedRef = useRef(false);
   const seenCalloutIdsRef = useRef<Set<string>>(new Set());
+  const gameRef = useRef<RondaGameState>(game);
+  const lastSyncFpRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    gameRef.current = game;
+  }, [game]);
+
+  // State snapshot sync (safety net): after every local state change, broadcast
+  // the full visible state. Receivers whose fingerprint differs adopt it, so a
+  // lost/duplicated 'play' message can never split the room into two games.
+  useEffect(() => {
+    if (!syncActive) return;
+    const fp = rondaFingerprint(game);
+    if (fp === lastSyncFpRef.current) return;
+    lastSyncFpRef.current = fp;
+    rondaSync.send('state', { state: game, seed: matchSeedRef.current });
+  }, [game, syncActive]);
 
   // Preload all 40 card textures into memory before starting interactive game loop
   useEffect(() => {
@@ -282,6 +315,28 @@ export function RondaGameTable({
           else zanqaAudio.cardSlap();
           return next;
         });
+      } else if (
+        msg.type === 'state' &&
+        msg.state &&
+        typeof msg.state === 'object' &&
+        Array.isArray((msg.state as RondaGameState).players) &&
+        Array.isArray((msg.state as RondaGameState).table)
+      ) {
+        const snap = msg.state as RondaGameState;
+        const snapSeed = typeof msg.seed === 'number' ? msg.seed : null;
+        // Ignore stale snapshots from a previous match (pre-rematch).
+        if (
+          snapSeed !== null &&
+          matchSeedRef.current !== null &&
+          snapSeed !== matchSeedRef.current
+        ) {
+          return;
+        }
+        const fp = rondaFingerprint(snap);
+        if (fp !== rondaFingerprint(gameRef.current)) {
+          lastSyncFpRef.current = fp;
+          setGame({ ...gameRef.current, ...snap });
+        }
       } else if (msg.type === 'rematch' && typeof msg.seed === 'number') {
         const seed = msg.seed;
         matchSeedRef.current = seed;

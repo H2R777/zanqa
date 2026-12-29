@@ -1,5 +1,6 @@
 import { PointerEvent as ReactPointerEvent, useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { usePointerLockLook } from '../hooks/usePointerLockLook';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -245,6 +246,14 @@ export function ZanqaGameView({
   const arenaRef = useRef<Arena3D>(initialArena.current);
   const playerRef = useRef<Player3DState>(createInitialPlayer3D(initialArena.current));
   const camYawRef = useRef(initialArena.current.spawnYaw);
+  const [finePointer] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(pointer:fine)').matches
+  );
+  const { locked: pointerLocked, requestLock } = usePointerLockLook((dx, dy) => {
+    const mapped = mapScreenDeltaToLandscape(dx, dy);
+    camYawRef.current -= mapped.dx * 0.0052;
+    camPitchRef.current = Math.max(-0.34, Math.min(0.84, camPitchRef.current + mapped.dy * 0.0052 * 0.85));
+  });
   const camPitchRef = useRef(0.22);
   const elapsedRef = useRef(0);
   const timeRemainingRef = useRef(level.duration);
@@ -670,11 +679,13 @@ export function ZanqaGameView({
     if (editingHudRef.current || phaseRef.current !== 'playing') return;
     if (lookPtrRef.current) return;
     if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
+    if (e.pointerType === 'mouse' && e.button === 0) requestLock(e.currentTarget);
     e.currentTarget.setPointerCapture(e.pointerId);
     lookPtrRef.current = { id: e.pointerId, lastX: e.clientX, lastY: e.clientY };
   };
 
   const handleLookMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (document.pointerLockElement) return;
     const lp = lookPtrRef.current;
     if (!lp || lp.id !== e.pointerId) return;
     const rawDx = e.clientX - lp.lastX;
@@ -1666,6 +1677,14 @@ export function ZanqaGameView({
               : 'border-white/80 bg-white/30'
           }`}
         />
+      )}
+
+      {finePointer && phase === 'playing' && (
+        <div className="pointer-events-none fixed bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-white/15 bg-black/55 px-3.5 py-1.5 text-[10px] font-bold tracking-wider text-white/85 backdrop-blur-sm whitespace-nowrap">
+          {pointerLocked
+            ? 'MOUSE AIM LOCKED · ESC TO RELEASE'
+            : 'PC · CLICK VIEW: MOUSE AIM · WASD / ARROWS MOVE · SPACE JUMP'}
+        </div>
       )}
 
       {/* Top-Left Compact HUD */}

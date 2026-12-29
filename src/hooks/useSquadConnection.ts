@@ -293,6 +293,9 @@ export function useSquadConnection(): SquadConnectionState {
   const lastScoreboardRef = useRef<ArenaScoreboardState | null>(null);
   const presenceOnlyIdsRef = useRef<Set<string>>(new Set());
   const hostArenaRef = useRef<HostArenaState>(createHostArenaState('4v4'));
+  const membersRef = useRef<RoomMember[]>([]);
+  const hostScoreboardTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const broadcastHostScoreboardRef = useRef<(() => void) | null>(null);
   const safeWsSend = useCallback((ws: WebSocket | null, payload: Record<string, unknown>) => {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     try {
@@ -621,6 +624,16 @@ export function useSquadConnection(): SquadConnectionState {
           deaths: 0,
         };
         st.players.set(memberId, player);
+        // New arena player at the host: push a fresh scoreboard shortly so
+        // everyone learns the balanced teams (previously teams only synced
+        // on config/kill, leaving everyone on the default team and making
+        // every shot look like friendly fire).
+        if (roomHostIdRef.current && roomHostIdRef.current === (auth.currentUser?.uid ?? '')) {
+          if (hostScoreboardTimerRef.current) clearTimeout(hostScoreboardTimerRef.current);
+          hostScoreboardTimerRef.current = setTimeout(() => {
+            broadcastHostScoreboardRef.current?.();
+          }, 300);
+        }
       }
       if (patch.name) player.name = patch.name;
       if (patch.weapon) player.weapon = patch.weapon;
@@ -629,6 +642,27 @@ export function useSquadConnection(): SquadConnectionState {
     },
     []
   );
+
+  // Host registers itself FIRST (team A), then every room member in order —
+  // deterministic balanced teams regardless of who shoots/moves first.
+  const hostEnsureAllPlayers = useCallback(() => {
+    const myId = auth.currentUser?.uid ?? '';
+    if (!myId || roomHostIdRef.current !== myId) return;
+    ensureHostPlayer(myId, { name: currentNameRef.current });
+    for (const m of membersRef.current) {
+      if (m.id !== myId) ensureHostPlayer(m.id, { name: m.name });
+    }
+  }, [ensureHostPlayer]);
+
+  useEffect(() => {
+    membersRef.current = members;
+  }, [members]);
+
+  useEffect(() => {
+    const uid = user?.uid;
+    if (!uid || roomHostId !== uid) return;
+    hostEnsureAllPlayers();
+  }, [roomHostId, user?.uid, members, hostEnsureAllPlayers]);
 
   const buildHostScoreboard = useCallback((): ArenaScoreboardState => {
     const st = hostArenaRef.current;
@@ -662,12 +696,17 @@ export function useSquadConnection(): SquadConnectionState {
   const broadcastHostScoreboard = useCallback(() => {
     const scoreboard = buildHostScoreboard();
     lastScoreboardRef.current = scoreboard;
+    setArenaScoreboard(scoreboard);
     broadcastMesh({
       type: 'arena:score',
       ...scoreboard,
       _from: auth.currentUser?.uid ?? '',
     });
   }, [buildHostScoreboard, broadcastMesh]);
+
+  useEffect(() => {
+    broadcastHostScoreboardRef.current = broadcastHostScoreboard;
+  }, [broadcastHostScoreboard]);
 
   // Host-authoritative arena hit resolution (replaces server.ts on Vercel):
   // the shooter already raycast the shot, the host validates team/aliveness/
@@ -678,6 +717,7 @@ export function useSquadConnection(): SquadConnectionState {
       const shooterId =
         typeof msg.shooterId === 'string' ? msg.shooterId : typeof msg.memberId === 'string' ? msg.memberId : '';
       if (!shooterId) return;
+      hostEnsureAllPlayers();
       const st = hostArenaRef.current;
       st.format = roomShootFormatRef.current;
       const weapon = getWeaponById(
@@ -689,7 +729,6 @@ export function useSquadConnection(): SquadConnectionState {
           shooterPkt?.name ||
           (typeof msg.shooterName === 'string' ? msg.shooterName : undefined),
         weapon: weapon.id,
-        team: shooterPkt?.team,
       });
       const originX = Number(msg.originX ?? shooterPkt?.x ?? 0);
       const originY = Number(msg.originY ?? 0);
@@ -707,14 +746,17 @@ export function useSquadConnection(): SquadConnectionState {
         const target = ensureHostPlayer(hitPlayerId, {
           name: targetPkt?.name,
           weapon: targetPkt?.weapon,
-          team: targetPkt?.team,
         });
         const friendly =
           st.format !== 'ffa' && shooter.team !== 'ffa' && shooter.team === target.team;
+        const hitDist = Math.hypot(
+          Number(msg.hitX ?? originX) - originX,
+          Number(msg.hitZ ?? originZ) - originZ
+        );
         const dist = targetPkt
-          ? Math.hypot(targetPkt.x - originX, targetPkt.z - originZ)
-          : Math.hypot(Number(msg.hitX ?? originX) - originX, Number(msg.hitZ ?? originZ) - originZ);
-        if (!target.alive || friendly || dist > 75) {
+          ? Math.min(Math.hypot(targetPkt.x - originX, targetPkt.z - originZ), hitDist)
+          : hitDist;
+        if (!target.alive || friendly || dist > weapon.range) {
           hitPlayerId = null;
         } else {
           damage = headshot ? weapon.headshotDamage : weapon.damage;
@@ -766,7 +808,7 @@ export function useSquadConnection(): SquadConnectionState {
         }
       }
 
-      broadcastMesh({
+      const shotEvent = {
         ...msg,
         type: 'arena:shot',
         eventId: typeof msg.eventId === 'string' ? msg.eventId : crypto.randomUUID(),
@@ -781,11 +823,25 @@ export function useSquadConnection(): SquadConnectionState {
         headshot,
         ts: Date.now(),
         _from: myId,
-      });
-      if (hitEvent) broadcastMesh(hitEvent);
-      if (scoreboardChanged) broadcastHostScoreboard();
+      };
+      broadcastMesh(shotEvent);
+      // The host processes shots locally too (broadcasts use self:false), so
+      // deliver the shot/hit to our own client when we are involved —
+      // otherwise the host never sees damage popups, hitmarkers or tracers.
+      if (shooterId !== myId) {
+        onArenaShotRef.current?.(shotEvent as unknown as ArenaShotEvent);
+      }
+      if (hitEvent) {
+        broadcastMesh(hitEvent);
+        if (shooterId === myId || hitEvent.targetId === myId) {
+          onArenaHitRef.current?.(hitEvent as unknown as ArenaHitEvent);
+        }
+        broadcastHostScoreboard();
+      } else if (scoreboardChanged) {
+        broadcastHostScoreboard();
+      }
     },
-    [broadcastHostScoreboard, broadcastMesh, ensureHostPlayer]
+    [broadcastHostScoreboard, broadcastMesh, ensureHostPlayer, hostEnsureAllPlayers]
   );
 
   const hostResetArena = useCallback(() => {
@@ -808,6 +864,7 @@ export function useSquadConnection(): SquadConnectionState {
 
   const hostApplyConfig = useCallback(
     (msg: Record<string, unknown>) => {
+      hostEnsureAllPlayers();
       const st = hostArenaRef.current;
       const fmt = msg.format;
       if (fmt === '1v1' || fmt === '2v2' || fmt === '4v4' || fmt === 'ffa') {
@@ -820,7 +877,7 @@ export function useSquadConnection(): SquadConnectionState {
       }
       broadcastHostScoreboard();
     },
-    [broadcastHostScoreboard]
+    [broadcastHostScoreboard, hostEnsureAllPlayers]
   );
 
   const handleRelayMessage = useCallback(
@@ -842,8 +899,9 @@ export function useSquadConnection(): SquadConnectionState {
       if (data.type === 'relay:snapshot-request') {
         const last = lastSentPacketRef.current;
         if (last) broadcastMesh({ ...last, _from: myId });
-        if (roomHostIdRef.current && roomHostIdRef.current === myId && lastScoreboardRef.current) {
-          broadcastMesh({ type: 'arena:score', ...lastScoreboardRef.current, _from: myId });
+        if (roomHostIdRef.current && roomHostIdRef.current === myId) {
+          hostEnsureAllPlayers();
+          broadcastHostScoreboard();
         }
         return;
       }
@@ -986,7 +1044,7 @@ export function useSquadConnection(): SquadConnectionState {
         // Store directly into mutable ref for 60Hz rendering with zero React rerender lag!
         remoteStatesRef.current.set(id, pkt);
         if (roomHostIdRef.current === myId) {
-          ensureHostPlayer(id, { name: pkt.name, team: pkt.team, weapon: pkt.weapon });
+          ensureHostPlayer(id, { name: pkt.name, weapon: pkt.weapon });
         }
         wsPositionsRef.current.set(id, {
           x: pkt.x,
@@ -1026,7 +1084,7 @@ export function useSquadConnection(): SquadConnectionState {
         });
       }
     },
-    [broadcastMesh, ensureHostPlayer, hostApplyConfig, hostProcessShoot, hostResetArena]
+    [broadcastMesh, broadcastHostScoreboard, ensureHostPlayer, hostApplyConfig, hostEnsureAllPlayers, hostProcessShoot, hostResetArena]
   );
 
   useEffect(() => {

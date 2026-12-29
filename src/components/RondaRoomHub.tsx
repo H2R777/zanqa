@@ -123,6 +123,9 @@ export function RondaRoomHub({
       name: p.id === rondaSync.peerId ? playerName : p.name,
       isBot: false,
     }));
+    if (!seats.some((seat) => seat.id === rondaSync.peerId)) {
+      seats.unshift({ id: rondaSync.peerId, name: playerName, isBot: false });
+    }
     const botNames = ['Amine', 'Salma', 'Mehdi', 'Kenza', 'Hamza', 'Lina', 'Yassine', 'Nadia'];
     let bi = 0;
     while (seats.length < room.maxPlayers && bi < botNames.length) {
@@ -142,6 +145,7 @@ export function RondaRoomHub({
       const room = activeRoomRef.current;
       if (room) startSyncedRoom(room, launch);
     });
+    const launchReqTimer = setTimeout(() => rondaSync.send('launch-request', {}), 700);
     const unsubMsg = rondaSync.onMessage((msg) => {
       if (msg.type !== 'chat' || !msg.message || typeof msg.message !== 'object') return;
       const m = msg.message as RondaRoom['messages'][number];
@@ -153,6 +157,7 @@ export function RondaRoomHub({
       });
     });
     return () => {
+      clearTimeout(launchReqTimer);
       unsubPeers();
       unsubLaunch();
       unsubMsg();
@@ -291,9 +296,12 @@ export function RondaRoomHub({
     if (!activeRoom) return;
     // Synced multiplayer: only the host (earliest presence) launches, and the
     // launch carries a shared seed + seat list so every client deals the
-    // same deck and sees the same game at the same moment.
-    if (rondaSync.isConnected && syncPeers.length > 1) {
-      if (syncPeers[0]?.id !== rondaSync.peerId) {
+    // same deck and sees the same game at the same moment. Whenever we are
+    // connected to the room channel we ALWAYS launch synced — even if our
+    // presence list has not caught up yet (friends actually in the channel
+    // still receive the broadcast and join the same game).
+    if (rondaSync.isConnected) {
+      if (syncPeers.length > 1 && syncPeers[0]?.id !== rondaSync.peerId) {
         setJoinError('Only the room host can start — waiting for host to start…');
         return;
       }
@@ -302,6 +310,7 @@ export function RondaRoomHub({
         seats: buildSyncSeats(activeRoom, syncPeers),
         mode: activeRoom.mode,
         targetScore: activeRoom.targetScore,
+        launchedAt: Date.now(),
       };
       rondaSync.send('launch', { ...launch });
       rondaSync.lastLaunch = { ...launch, from: rondaSync.peerId };

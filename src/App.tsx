@@ -25,6 +25,8 @@ import {
   loadGraphicsSettings,
   saveGraphicsSettings,
 } from './game3d/graphicsSettings';
+import { rondaSync, type RondaLaunchPayload, type RondaSyncSeat } from './game/rondaSync';
+import { randomSeed } from './lib/supabase';
 import { useSquadConnection } from './hooks/useSquadConnection';
 import { usePartyAccount } from './hooks/usePartyAccount';
 import { useMicMonitor } from './hooks/useMicMonitor';
@@ -47,6 +49,31 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { zanqaAudio } from './game/audio';
 
 type ActiveScreen = 'title' | 'game' | 'ronda';
+
+const RONDA_BOT_NAMES = ['Amine', 'Salma', 'Mehdi', 'Kenza', 'Hamza', 'Lina', 'Yassine', 'Nadia'];
+
+/** Build the room used to enter a synced RONDA match from a host launch payload. */
+function buildSyncedRondaRoom(base: RondaRoom, launch: RondaLaunchPayload): RondaRoom {
+  const mode = (
+    ['1v1', '2v2', '4v4', 'quick'].includes(launch.mode) ? launch.mode : base.mode
+  ) as RondaRoom['mode'];
+  return {
+    ...base,
+    mode,
+    targetScore: launch.targetScore || base.targetScore,
+    players: launch.seats.map((seat, i) => ({
+      id: seat.id,
+      name: seat.name,
+      isHost: i === 0,
+      isBot: seat.isBot,
+      ready: true,
+      team: (i % 2 === 0 ? 0 : 1) as 0 | 1,
+      level: 80,
+    })),
+    syncSeed: launch.seed,
+    syncSeats: launch.seats,
+  };
+}
 
 export default function App() {
   const { isFullscreen, toggleFullscreen } = useFullscreen();
@@ -268,6 +295,53 @@ export default function App() {
             shootFormat: fmt,
             rondaMode: chosenRondaMode,
           });
+          // Same-room RONDA: join the shared presence channel for this code,
+          // wait until the party members show up, then launch ONE synced
+          // match (shared seed + seats) so everyone deals the same cards
+          // and plays together instead of solo vs AI on each device.
+          const connected = await rondaSync.connect(room.code, partyAccount.account.displayName);
+          if (connected !== null) {
+            const expected = partyAccount.party!.memberIds.length;
+            const deadline = Date.now() + 6000;
+            while (Date.now() < deadline && rondaSync.peers.length < expected) {
+              await new Promise((r) => setTimeout(r, 250));
+            }
+            const peers =
+              rondaSync.peers.length > 0
+                ? rondaSync.peers
+                : [{ id: rondaSync.peerId, name: partyAccount.account.displayName, joinedAt: Date.now() }];
+            const seats: RondaSyncSeat[] = peers.map((peer) => ({
+              id: peer.id,
+              name: peer.id === rondaSync.peerId ? partyAccount.account.displayName : peer.name,
+              isBot: false,
+            }));
+            if (!seats.some((seat) => seat.id === rondaSync.peerId)) {
+              seats.unshift({
+                id: rondaSync.peerId,
+                name: partyAccount.account.displayName,
+                isBot: false,
+              });
+            }
+            let bi = 0;
+            while (seats.length < room.maxPlayers && bi < RONDA_BOT_NAMES.length) {
+              const botName = RONDA_BOT_NAMES[bi];
+              bi += 1;
+              if (!seats.some((seat) => seat.name === botName)) {
+                seats.push({ id: `bot-${botName}`, name: botName, isBot: true });
+              }
+            }
+            const launch: RondaLaunchPayload = {
+              seed: randomSeed(),
+              seats: seats.slice(0, room.maxPlayers),
+              mode: chosenRondaMode,
+              targetScore: 21,
+              launchedAt: Date.now(),
+            };
+            rondaSync.send('launch', { ...launch });
+            rondaSync.lastLaunch = { ...launch, from: rondaSync.peerId };
+            handleStartRondaMatch(buildSyncedRondaRoom(room, launch));
+            return;
+          }
         }
         handleStartRondaMatch(room);
         return;
@@ -332,7 +406,7 @@ export default function App() {
             : launch.rondaMode === '2v2' || squadNames.length > 1
               ? '2v2'
               : '1v1';
-        const room = createLocalRondaRoom({
+        const localRoom = createLocalRondaRoom({
           hostName: partyAccount.account.displayName,
           hostLevel: 1,
           mode: resolvedRondaMode,
@@ -341,7 +415,35 @@ export default function App() {
           targetScore: 21,
           roomName: 'RONDA',
         });
-        handleStartRondaMatch(room);
+        // Same-room RONDA: join the host's presence channel and wait for the
+        // shared launch (same seed + same seats) instead of dealing a
+        // private solo game vs AI on this device.
+        const code = (launch.roomCode || '').trim().toUpperCase();
+        if (code) {
+          const baseRoom: RondaRoom = { ...localRoom, code };
+          let started = false;
+          let unsubLaunch: () => void = () => {};
+          unsubLaunch = rondaSync.onLaunch((payload) => {
+            if (started) return;
+            started = true;
+            unsubLaunch();
+            handleStartRondaMatch(buildSyncedRondaRoom(baseRoom, payload));
+          });
+          const connected = await rondaSync.connect(code, partyAccount.account.displayName);
+          if (connected !== null) {
+            // Host may have launched just before we connected — ask for a re-send.
+            setTimeout(() => rondaSync.send('launch-request', {}), 400);
+            setTimeout(() => {
+              if (started) return;
+              started = true;
+              unsubLaunch();
+              handleStartRondaMatch(baseRoom);
+            }, 15000);
+            return;
+          }
+          unsubLaunch();
+        }
+        handleStartRondaMatch(localRoom);
         return;
       }
 

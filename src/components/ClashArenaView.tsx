@@ -1,5 +1,6 @@
 import { PointerEvent as ReactPointerEvent, useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { usePointerLockLook } from '../hooks/usePointerLockLook';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   ChevronLeft,
@@ -268,6 +269,17 @@ export function ClashArenaView({
   // Live refs for 60Hz render/physics loop
   const pausedRef = useRef(false);
   const camYawRef = useRef(initialSpawn.yaw);
+  const [finePointer] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(pointer:fine)').matches
+  );
+  // PC mouse-look via Pointer Lock (click the view to capture the mouse).
+  const { locked: pointerLocked, requestLock } = usePointerLockLook((dx, dy) => {
+    const mapped = mapScreenDeltaToLandscape(dx, dy);
+    const hl = hudLayoutRef.current;
+    const sens = playerRef.current?.ads ? 0.0042 * hl.adsSens : 0.0062 * hl.lookSens;
+    camYawRef.current -= mapped.dx * sens;
+    camPitchRef.current = Math.max(-0.55, Math.min(0.65, camPitchRef.current + mapped.dy * sens));
+  });
   const camPitchRef = useRef(0.06);
   const hitMarkerRef = useRef<{ kind: 'body' | 'head'; timer: number } | null>(null);
   const spectateTargetIdRef = useRef<string | null>(null);
@@ -1290,6 +1302,9 @@ export function ClashArenaView({
 
   // Camera drag-to-look (mouse or touch anywhere outside controls)
   const handleLookDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button === 0 && !editingHud) {
+      requestLock(e.currentTarget);
+    }
     if (e.button === 2) {
       heldRef.current.ads = true;
       return;
@@ -1305,6 +1320,7 @@ export function ClashArenaView({
   };
 
   const handleLookMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (document.pointerLockElement) return;
     if (lookPointerIdRef.current !== e.pointerId) return;
     if (editingHud) return;
     const rawDx = e.clientX - lookLastRef.current.x;
@@ -1572,6 +1588,14 @@ export function ClashArenaView({
             }}
           />
         )}
+
+      {finePointer && !paused && (
+        <div className="pointer-events-none fixed bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-white/15 bg-black/55 px-3.5 py-1.5 text-[10px] font-bold tracking-wider text-white/85 backdrop-blur-sm whitespace-nowrap">
+          {pointerLocked
+            ? 'MOUSE AIM LOCKED · ESC TO RELEASE'
+            : 'PC · CLICK VIEW: MOUSE AIM · WASD MOVE · CLICK FIRE · RIGHT-CLICK AIM · SPACE JUMP · SHIFT DASH · F PUSH'}
+        </div>
+      )}
 
         {/* Center Crosshair + Hit Marker X + Floating Damage */}
         {hud.alive && !paused && !editingHud && !hud.matchOver && (

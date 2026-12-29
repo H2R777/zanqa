@@ -31,6 +31,8 @@ export interface RondaLaunchPayload {
   seats: RondaSyncSeat[];
   mode: string;
   targetScore: number;
+  /** Epoch ms when the host launched — used for first-launch-wins de-duping. */
+  launchedAt?: number;
 }
 
 export type RondaSyncMessage = Record<string, unknown> & { type: string; _from?: string };
@@ -120,9 +122,39 @@ class RondaSyncManager {
     channel.on('broadcast', { event: 'ronda' }, ({ payload }: { payload: RondaSyncMessage }) => {
       if (!payload || typeof payload !== 'object') return;
       if (payload._from === this.peerId) return;
+      if (payload.type === 'launch-request') {
+        // A late joiner (e.g. party follower who connected after the host
+        // launched) asks for the launch again — the original host re-sends it.
+        if (this.lastLaunch && this.lastLaunch.from === this.peerId) {
+          void channel
+            .send({
+              type: 'broadcast',
+              event: 'ronda',
+              payload: { ...this.lastLaunch, type: 'launch', _from: this.peerId },
+            })
+            .catch(() => {});
+        }
+        return;
+      }
       if (payload.type === 'launch') {
         const launch = payload as unknown as RondaLaunchPayload & { from: string; _from?: string };
         if (Array.isArray(launch.seats) && typeof launch.seed === 'number') {
+          const prev = this.lastLaunch;
+          const bothStamped =
+            prev &&
+            typeof prev.launchedAt === 'number' &&
+            typeof launch.launchedAt === 'number';
+          // First launch wins: if two clients both thought they were host
+          // and launched within 20s with different seeds, everyone converges
+          // on the earliest launch instead of splitting into two games.
+          if (
+            bothStamped &&
+            (prev as RondaLaunchPayload).seed !== launch.seed &&
+            Math.abs((launch.launchedAt as number) - (prev.launchedAt as number)) < 20000 &&
+            (launch.launchedAt as number) >= (prev.launchedAt as number)
+          ) {
+            return;
+          }
           this.lastLaunch = { ...launch, from: launch._from || launch.from || '' };
           for (const l of this.launchListeners) l(this.lastLaunch);
           return;
