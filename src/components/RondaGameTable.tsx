@@ -758,7 +758,7 @@ export function RondaGameTable({
               {captureGhost && (
                 <div
                   key={captureGhost.key}
-                  className="absolute inset-0 flex items-center justify-center gap-2 pointer-events-none"
+                  className="absolute inset-0 z-20 flex items-center justify-center gap-2 pointer-events-none"
                 >
                   {captureGhost.cards.map((c, i) => (
                     <span
@@ -785,7 +785,7 @@ export function RondaGameTable({
                       size="md"
                       className={
                         isNewest
-                          ? `${lastPlayEntryClass} ring-[3px] ring-amber-300 shadow-[0_0_26px_rgba(251,191,36,0.65)]`
+                          ? `${lastPlayEntryClass} relative z-10 ring-[3px] ring-amber-300 shadow-[0_0_26px_rgba(251,191,36,0.65)]`
                           : ''
                       }
                       highlightEste={game.esteRank === c.rank}
