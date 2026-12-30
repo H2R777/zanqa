@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { CharacterId, PlayerAnimState, getCharacterById } from '../shared/types';
 import { HazardZone, LevelPalette, PatrolHazard, Platform } from '../game/levels';
 import {
@@ -147,6 +148,10 @@ export interface RunnerRig {
   characterId: CharacterId;
   gender: 'male' | 'female';
   hasWeapon: boolean;
+  // External FBX/GLB character (optional): mixer-driven when present
+  extMixer?: THREE.AnimationMixer;
+  extClips?: Map<string, THREE.AnimationClip>;
+  extCurrent?: string;
   // Internal animation smoothing state
   animPhase: number;
   rollProgress: number;
@@ -746,6 +751,69 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
   const is3D = a.yaw !== undefined;
   const horizSpeed = is3D ? Math.hypot(a.vx, a.vz ?? 0) : Math.abs(a.vx);
   const speedRatio = Math.min(1, is3D ? horizSpeed / 7.4 : horizSpeed / 360);
+
+  // External FBX/GLB character: AnimationMixer clips instead of procedural joints
+  if (rig.extMixer && rig.extClips) {
+    const extTargetYaw = is3D ? (a.yaw as number) : a.facing === 1 ? Math.PI / 2 : -Math.PI / 2;
+    const extDelta = shortestAngleDelta(rig.group.rotation.y, extTargetYaw);
+    rig.group.rotation.y += extDelta * (1 - Math.exp(-20 * safeDt));
+
+    let clipKey = 'idle';
+    let timeScale = 1;
+    const st = a.animState;
+    if (st === 'knockdown' || (a.knockdownTimer ?? 0) > 0) clipKey = 'death';
+    else if (st === 'shoot' || (a.shootTimer ?? 0) > 0) clipKey = 'shoot';
+    else if (st === 'crouch') clipKey = 'crouch';
+    else if (st === 'jump' || st === 'fall') clipKey = 'jump';
+    else if (speedRatio > 0.06) {
+      clipKey = 'run';
+      timeScale = 0.65 + speedRatio * 0.55;
+    }
+    const fallbacks: Record<string, string[]> = {
+      death: ['idle'],
+      shoot: ['run', 'idle'],
+      crouch: ['idle'],
+      jump: ['fall', 'idle'],
+      run: ['idle'],
+    };
+    if (!rig.extClips.has(clipKey)) {
+      for (const fb of fallbacks[clipKey] ?? []) {
+        if (rig.extClips.has(fb)) {
+          clipKey = fb;
+          break;
+        }
+      }
+    }
+    const clip = rig.extClips.get(clipKey);
+    if (clip) {
+      const action = rig.extMixer.clipAction(clip);
+      if (clipKey === 'death') {
+        action.setLoop(THREE.LoopOnce, 1);
+        action.clampWhenFinished = true;
+      }
+      if (rig.extCurrent !== clipKey) {
+        const prev = rig.extCurrent ? rig.extClips.get(rig.extCurrent) : undefined;
+        action.reset();
+        action.setEffectiveWeight(1);
+        action.setEffectiveTimeScale(timeScale);
+        action.play();
+        if (prev) rig.extMixer.clipAction(prev).crossFadeTo(action, 0.18, false);
+        rig.extCurrent = clipKey;
+      } else {
+        action.setEffectiveTimeScale(timeScale);
+      }
+    }
+    rig.extMixer.update(safeDt);
+    // Weapon recoil punch on the hand pivot while shooting
+    const stLeft = a.shootTimer ?? 0;
+    if (stLeft > 0) {
+      const phase = Math.max(0, Math.min(1, 1 - stLeft / 0.14));
+      rig.weaponPivot.rotation.z = Math.sin(phase * Math.PI) * 0.16;
+    } else {
+      rig.weaponPivot.rotation.z = 0;
+    }
+    return;
+  }
 
   // Face direction smoothly with shortest-angle wrapping so 360° turning never spins
   // Local runner forward axis is +X; forwardFromYaw(yaw) = (sin yaw, 0, cos yaw) -> rotY = yaw - PI/2
@@ -2268,4 +2336,144 @@ export function buildArenaSkyline3D(
   }
 
   return { group, disposables };
+}
+
+// ---------- External FBX / GLB character (optional, drop-in) ----------
+// If public/assets/models/character.glb (preferred) or character.fbx exists,
+// Clash rigs use it with AnimationMixer clips; otherwise procedural rigs run.
+
+export interface ExternalCharacterTemplate {
+  root: THREE.Object3D;
+  clips: Map<string, THREE.AnimationClip>;
+}
+
+function normalizeExternalClipName(raw: string): string | null {
+  const n = raw.toLowerCase();
+  if (n.includes('death') || n.includes('die') || n.includes('knock')) return 'death';
+  if (n.includes('crouch')) return 'crouch';
+  if (n.includes('jump')) return 'jump';
+  if (n.includes('fall')) return 'fall';
+  if (n.includes('shoot') || n.includes('aim') || n.includes('fire') || n.includes('rifle')) return 'shoot';
+  if (n.includes('hit') || n.includes('hurt')) return 'hit';
+  if (n.includes('run') || n.includes('sprint')) return 'run';
+  if (n.includes('walk')) return 'walk';
+  if (n.includes('idle') || n.includes('stand')) return 'idle';
+  return null;
+}
+
+async function probeAsset(url: string): Promise<boolean> {
+  try {
+    const r = await fetch(url, { method: 'HEAD' });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function loadExternalCharacter(
+  baseUrl = '/assets/models/character'
+): Promise<ExternalCharacterTemplate | null> {
+  try {
+    let root: THREE.Object3D | null = null;
+    let animations: THREE.AnimationClip[] = [];
+    const glbUrl = `${baseUrl}.glb`;
+    const fbxUrl = `${baseUrl}.fbx`;
+    if (await probeAsset(glbUrl)) {
+      const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+      const gltf = await new GLTFLoader().loadAsync(glbUrl);
+      root = gltf.scene;
+      animations = gltf.animations ?? [];
+    } else if (await probeAsset(fbxUrl)) {
+      const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js');
+      const fbx = await new FBXLoader().loadAsync(fbxUrl);
+      root = fbx;
+      animations = (fbx as unknown as { animations?: THREE.AnimationClip[] }).animations ?? [];
+    }
+    if (!root) return null;
+    const clips = new Map<string, THREE.AnimationClip>();
+    for (const clip of animations) {
+      const key = normalizeExternalClipName(clip.name);
+      if (key && !clips.has(key)) clips.set(key, clip);
+    }
+    if (animations.length === 1 && !clips.has('idle')) clips.set('idle', animations[0]);
+    if (!clips.has('idle') && clips.has('run')) clips.set('idle', clips.get('run')!);
+    if (!clips.has('run') && clips.has('walk')) clips.set('run', clips.get('walk')!);
+    return { root, clips };
+  } catch {
+    return null;
+  }
+}
+
+export function createExternalRig(template: ExternalCharacterTemplate, characterId: CharacterId): RunnerRig {
+  const root = cloneSkeleton(template.root) as THREE.Group;
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (mesh.isMesh) mesh.castShadow = true;
+  });
+  // Normalize to ~1.85m tall with feet on the ground (FBX units vary wildly)
+  const box = new THREE.Box3().setFromObject(root);
+  const size = box.getSize(new THREE.Vector3());
+  const scale = size.y > 0.01 ? 1.85 / size.y : 1;
+  root.scale.setScalar(scale);
+  root.position.y = -box.min.y * scale;
+
+  let hand: THREE.Object3D | null = null;
+  root.traverse((o) => {
+    if (!hand && /right.?hand/i.test(o.name)) hand = o;
+  });
+  if (!hand) {
+    root.traverse((o) => {
+      if (!hand && /hand/i.test(o.name)) hand = o;
+    });
+  }
+  const weaponPivot = new THREE.Group();
+  weaponPivot.name = 'weaponPivot';
+  (hand ?? root).add(weaponPivot);
+  weaponPivot.position.set(0, -0.08, 0.12);
+
+  const mixer = new THREE.AnimationMixer(root);
+  const group = new THREE.Group();
+  group.add(root);
+
+  const dummyMat = new THREE.MeshStandardMaterial({ color: 0x000000 });
+  const mkDummy = (): THREE.Mesh => {
+    const m = new THREE.Mesh(new THREE.BufferGeometry());
+    m.visible = false;
+    return m;
+  };
+
+  return {
+    group,
+    bodyPivot: group,
+    rollPivot: group,
+    pelvisPivot: group,
+    spinePivot: group,
+    headPivot: group,
+    hoodFlapPivot: group,
+    hairTailPivot: null,
+    hipL: group,
+    hipR: group,
+    kneeL: group,
+    kneeR: group,
+    shoulderL: group,
+    shoulderR: group,
+    elbowL: group,
+    elbowR: group,
+    weaponPivot,
+    micTipMat: dummyMat,
+    contactShadow: mkDummy(),
+    auraRing: mkDummy(),
+    targetLockRing: mkDummy(),
+    characterId,
+    gender: 'male',
+    hasWeapon: false,
+    animPhase: 0,
+    rollProgress: 0,
+    prevFacing: 1,
+    dispose: () => {
+      mixer.stopAllAction();
+    },
+    extMixer: mixer,
+    extClips: template.clips,
+  };
 }

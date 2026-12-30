@@ -82,10 +82,13 @@ import { GraphicsSettings, getQualityProfile } from '../game3d/graphicsSettings'
 import { createFramePacer, detectSoftwareGl } from '../game3d/glUtils';
 import { createGameTextures, createSkyDome } from '../game3d/textures';
 import {
+  type ExternalCharacterTemplate,
   type RunnerRig,
   animateRunnerRig,
   buildRunnerNameLabel,
   buildRunnerRig,
+  createExternalRig,
+  loadExternalCharacter,
   setRunnerTargetLock,
 } from '../game3d/models';
 import { type BuiltWeaponMesh, buildClashArenaScene, buildWeaponMesh } from '../game3d/arenaModels';
@@ -847,8 +850,19 @@ export function ClashArenaView({
     const arenaScene = buildClashArenaScene(map, textures);
     scene.add(arenaScene.group);
 
+    // Optional external FBX/GLB character (public/assets/models/character.*)
+    // — loaded once; rigs created after it arrives use it, else procedural.
+    let extTemplate: ExternalCharacterTemplate | null = null;
+    void loadExternalCharacter()
+      .then((t) => {
+        extTemplate = t;
+      })
+      .catch(() => {});
+    const makeRig = (chId: CharacterId, withWeapon: boolean) =>
+      extTemplate ? createExternalRig(extTemplate, chId) : buildRunnerRig(chId, withWeapon, textures);
+
     // Local player rig + held weapon mesh
-    const localRig = buildRunnerRig(selectedCharacter, true, textures);
+    const localRig = makeRig(selectedCharacter, true);
     let localWeapon: BuiltWeaponMesh | null = null;
     let localMuzzleTimer = 0;
 
@@ -1235,7 +1249,7 @@ export function ClashArenaView({
         let entry = remoteRigs.get(id);
         if (!entry) {
           const chId = pkt.character || 'mehdi';
-          const rig = buildRunnerRig(chId, false, textures);
+          const rig = makeRig(chId, false);
           const teamHex = pkt.team === 'A' ? '#38bdf8' : pkt.team === 'B' ? '#f43f5e' : '#f59e0b';
           const nameLabel = pkt.name || 'Player';
           const label = buildRunnerNameLabel(nameLabel, teamHex);
