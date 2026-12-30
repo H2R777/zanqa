@@ -549,7 +549,6 @@ export function ClashArenaView({
         }, 700);
         if (evt.killed) {
           p.kills += 1;
-          zanqaAudio.killSound();
         }
       }
 
@@ -589,6 +588,9 @@ export function ClashArenaView({
       }
 
       if (evt.killed) {
+        // The custom kill sound plays for EVERYONE in the room on any kill
+        // (killer, victim, and anyone watching) — not just the killer.
+        zanqaAudio.killSound();
         const wName = getWeaponById(evt.weapon).shortName;
         setKillFeed((prev) =>
           [

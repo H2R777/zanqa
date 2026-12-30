@@ -209,7 +209,8 @@ class ZanqaAudio {
   }
 
   /** Custom kill sound (public/assets/sounds/kill.mp3) when present;
-   *  otherwise the synthesized eliminated sting. */
+   *  otherwise the synthesized eliminated sting. Played for everyone in
+   *  the room on any elimination (killer, victim, spectators). */
   killSound(): void {
     if (this.muted) return;
     if (this.killSoundState === 'ready' && this.killSoundBuffer) {
