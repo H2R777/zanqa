@@ -939,6 +939,12 @@ export function useSquadConnection(): SquadConnectionState {
 
   const hostApplyConfig = useCallback(
     (msg: Record<string, unknown>) => {
+      // New match setup: stale ice walls from a previous match must not
+      // block shots here.
+      if (hostIceWallsRef.current.size > 0) {
+        hostIceWallsRef.current.clear();
+        broadcastMesh({ type: 'arena:ice-clear', _from: auth.currentUser?.uid ?? '' });
+      }
       hostEnsureAllPlayers();
       const st = hostArenaRef.current;
       const fmt = msg.format;

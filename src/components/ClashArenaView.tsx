@@ -419,8 +419,28 @@ export function ClashArenaView({
     const p = playerRef.current;
     if (!p) return;
     const myEntry = squad.arenaScoreboard.players.find((pl) => pl.memberId === squad.memberId);
-    if (myEntry && myEntry.team !== p.team) {
-      p.team = myEntry.team;
+    if (myEntry) {
+      if (myEntry.team !== p.team) {
+        p.team = myEntry.team;
+      }
+      // Damage reconciliation: the host table is authoritative. If a hit
+      // relay was lost, catch our hp down to the host value (both alive),
+      // and if the host recorded a death we missed, apply it here.
+      if (p.alive && myEntry.alive && myEntry.hp < p.hp) {
+        p.hp = myEntry.hp;
+      }
+      if (p.alive && !myEntry.alive && myEntry.deaths > p.deaths) {
+        p.hp = 0;
+        p.alive = false;
+        p.deaths = myEntry.deaths;
+        p.respawnTimer = CLASH_RESPAWN_DELAY_SEC;
+        heldRef.current.fire = false;
+        heldRef.current.ads = false;
+        zanqaAudio.knockdown();
+      }
+      if (myEntry.kills > p.kills) {
+        p.kills = myEntry.kills;
+      }
     }
   }, [squad.arenaScoreboard, squad.memberId]);
 
