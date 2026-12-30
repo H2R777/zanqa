@@ -549,7 +549,7 @@ export function ClashArenaView({
         }, 700);
         if (evt.killed) {
           p.kills += 1;
-          zanqaAudio.eliminated();
+          zanqaAudio.killSound();
         }
       }
 

@@ -3,6 +3,8 @@
 class ZanqaAudio {
   private ctx: AudioContext | null = null;
   public muted = false;
+  private killSoundBuffer: AudioBuffer | null = null;
+  private killSoundState: 'idle' | 'loading' | 'ready' | 'missing' = 'idle';
 
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
@@ -185,6 +187,50 @@ class ZanqaAudio {
   eliminated(): void {
     this.playTone(587.33, 880, 0.12, 'triangle', 0.12);
     setTimeout(() => this.playTone(1046.5, 1318.5, 0.18, 'sine', 0.11), 60);
+  }
+
+  private loadKillSound(): void {
+    this.killSoundState = 'loading';
+    const ctx = this.getSharedContext();
+    if (!ctx) {
+      this.killSoundState = 'missing';
+      return;
+    }
+    fetch('/assets/sounds/kill.mp3')
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`kill.mp3 ${r.status}`))))
+      .then((buf) => ctx.decodeAudioData(buf))
+      .then((audio) => {
+        this.killSoundBuffer = audio;
+        this.killSoundState = 'ready';
+      })
+      .catch(() => {
+        this.killSoundState = 'missing';
+      });
+  }
+
+  /** Custom kill sound (public/assets/sounds/kill.mp3) when present;
+   *  otherwise the synthesized eliminated sting. */
+  killSound(): void {
+    if (this.muted) return;
+    if (this.killSoundState === 'ready' && this.killSoundBuffer) {
+      const ctx = this.ensureContext();
+      if (ctx) {
+        try {
+          const src = ctx.createBufferSource();
+          src.buffer = this.killSoundBuffer;
+          const gain = ctx.createGain();
+          gain.gain.value = 0.9;
+          src.connect(gain);
+          gain.connect(ctx.destination);
+          src.start();
+          return;
+        } catch {
+          // fall through to the synthesized sting
+        }
+      }
+    }
+    if (this.killSoundState === 'idle') this.loadKillSound();
+    this.eliminated();
   }
 
   weaponSwitch(): void {
