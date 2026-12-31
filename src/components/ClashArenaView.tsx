@@ -371,7 +371,7 @@ export function ClashArenaView({
       const now = performance.now();
       if (now - lastCenterTapAt < 550) {
         lastCenterTapAt = 0;
-        setModMenuOpen(true);
+        setModMenuOpen((prev) => !prev);
       } else {
         lastCenterTapAt = now;
       }
@@ -3898,12 +3898,11 @@ export function ClashArenaView({
         {modMenuOpen && (
           <div
             data-testid="mod-menu-overlay"
-            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4"
-            onClick={() => setModMenuOpen(false)}
+            className="pointer-events-none fixed inset-0 z-[70] flex items-center justify-center bg-black/45 p-4"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-xs rounded-2xl bg-[#120d21]/95 border border-fuchsia-400/40 p-4 shadow-2xl"
+              className="pointer-events-auto w-full max-w-xs rounded-2xl bg-[#120d21]/95 border border-fuchsia-400/40 p-4 shadow-2xl"
             >
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-xl font-black tracking-wide text-fuchsia-200">MOD MENU</h2>
