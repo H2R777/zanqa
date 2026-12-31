@@ -22,6 +22,7 @@ import {
   createCatenaryCable,
 } from '../game3d/models';
 import { LevelPalette, Platform } from '../game/levels';
+import { buildWeaponMesh } from '../game3d/arenaModels';
 
 const TITLE_PALETTE: LevelPalette = {
   skyStops: ['#181030', '#3d1d4a', '#a84448', '#f59e56'],
@@ -329,7 +330,10 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
     ensureExternalCharacters();
     const makeTitleRig = (chId: CharacterId, withWeapon: boolean, gender: 'male' | 'female'): RunnerRig => {
       const t = getExternalTemplate(gender);
-      return t ? createExternalRig(t, chId, gender) : buildRunnerRig(chId, withWeapon, textures, gender);
+      if (!t) return buildRunnerRig(chId, withWeapon, textures, gender);
+      const rig = createExternalRig(t, chId, gender);
+      if (withWeapon) rig.weaponPivot.add(buildWeaponMesh('ak47').group);
+      return rig;
     };
 
     let heroRig: RunnerRig = makeTitleRig(selectedCharRef.current, true, genderRef.current);

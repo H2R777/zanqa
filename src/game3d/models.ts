@@ -746,6 +746,9 @@ export function buildRunnerNameLabel(
  * air tuck/reach, wall-slide brace, vault hurdle, dash burst, landing roll,
  * plus secondary motion for hoodie flap and ponytail.
  */
+const _recoilQ = new THREE.Quaternion();
+const _zAxis = new THREE.Vector3(0, 0, 1);
+
 export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number): void {
   const safeDt = Math.min(0.05, Math.max(0.001, dt));
   const is3D = a.yaw !== undefined;
@@ -804,13 +807,18 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
       }
     }
     rig.extMixer.update(safeDt);
-    // Weapon recoil punch on the hand pivot while shooting
-    const stLeft = a.shootTimer ?? 0;
-    if (stLeft > 0) {
-      const phase = Math.max(0, Math.min(1, 1 - stLeft / 0.14));
-      rig.weaponPivot.rotation.z = Math.sin(phase * Math.PI) * 0.16;
-    } else {
-      rig.weaponPivot.rotation.z = 0;
+    // Weapon recoil punch on the hand pivot while shooting (around the
+    // stored grip orientation — never overwrite it with raw euler angles)
+    const baseQuat = rig.weaponPivot.userData.baseQuat as THREE.Quaternion | undefined;
+    if (baseQuat) {
+      const stLeft = a.shootTimer ?? 0;
+      if (stLeft > 0) {
+        const phase = Math.max(0, Math.min(1, 1 - stLeft / 0.14));
+        _recoilQ.setFromAxisAngle(_zAxis, Math.sin(phase * Math.PI) * 0.16);
+        rig.weaponPivot.quaternion.copy(baseQuat).multiply(_recoilQ);
+      } else {
+        rig.weaponPivot.quaternion.copy(baseQuat);
+      }
     }
     return;
   }
@@ -2499,9 +2507,58 @@ export function createExternalRig(
   const weaponPivot = new THREE.Group();
   weaponPivot.name = 'weaponPivot';
   (hand ?? root).add(weaponPivot);
-  weaponPivot.position.set(0, -0.08, 0.12);
+  weaponPivot.position.set(0, 4, 0); // palm centre, bone-local cm units (+Y toward fingers)
 
   const mixer = new THREE.AnimationMixer(root);
+
+  // Weapon grip setup: the hand bone's world scale is ~0.01 on cm-unit
+  // Mixamo rigs, which would shrink any attached gun to ~1cm. Counter-scale
+  // the pivot, and orient it from the shoot-clip hand pose so the weapon's
+  // local +X (barrel direction) points along the character facing (+Z from
+  // the feet) while aiming.
+  const handBone = hand as THREE.Object3D | null;
+  if (handBone) {
+    const ws = new THREE.Vector3();
+    handBone.getWorldScale(ws);
+    if (ws.x > 0) weaponPivot.scale.setScalar(1 / ws.x);
+    try {
+      group.updateWorldMatrix(true, true);
+      const fwd = new THREE.Vector3(0, 0, 1);
+      let foot: THREE.Object3D | null = null;
+      let toe: THREE.Object3D | null = null;
+      root.traverse((o) => {
+        if (!foot && /rightfoot$/i.test(o.name)) foot = o;
+        if (!toe && /righttoe/i.test(o.name)) toe = o;
+      });
+      if (foot && toe) {
+        const fp = new THREE.Vector3();
+        const tp = new THREE.Vector3();
+        (foot as THREE.Object3D).getWorldPosition(fp);
+        (toe as THREE.Object3D).getWorldPosition(tp);
+        fwd.subVectors(tp, fp);
+        fwd.y = 0;
+        if (fwd.lengthSq() > 1e-8) fwd.normalize();
+      }
+      const shootClip = template.clips.get('shoot') ?? template.clips.get('idle');
+      if (shootClip) {
+        mixer.clipAction(shootClip).play();
+        mixer.update(0.5);
+        group.updateWorldMatrix(true, true);
+        const hq = handBone.getWorldQuaternion(new THREE.Quaternion());
+        const zw = new THREE.Vector3().crossVectors(fwd, new THREE.Vector3(0, 1, 0)).normalize();
+        const yw = new THREE.Vector3().crossVectors(zw, fwd).normalize();
+        const desired = new THREE.Quaternion().setFromRotationMatrix(
+          new THREE.Matrix4().makeBasis(fwd, yw, zw)
+        );
+        const local = hq.invert().multiply(desired);
+        weaponPivot.quaternion.copy(local);
+        weaponPivot.userData.baseQuat = local.clone();
+        mixer.stopAllAction();
+      }
+    } catch {
+      // keep identity grip orientation
+    }
+  }
 
   const dummyMat = new THREE.MeshStandardMaterial({ color: 0x000000 });
   const mkDummy = (): THREE.Mesh => {
