@@ -168,6 +168,8 @@ export interface RunnerAnimInput {
   /** Full 360° world yaw in radians (0 = +Z, Math.PI/2 = +X). Overrides facing when provided. */
   yaw?: number;
   animState?: PlayerAnimState;
+  /** True while prone — body flat on the ground (external rig plays the Prone clip). */
+  prone?: boolean;
   /** Seconds remaining in the shoot animation window (drives weapon recoil punch). */
   shootTimer?: number;
   /** True while aiming down sights — weapon raises to the aim pose. */
@@ -765,7 +767,8 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
     let timeScale = 1;
     const st = a.animState;
     if (st === 'knockdown' || (a.knockdownTimer ?? 0) > 0) clipKey = 'death';
-    else if (st === 'shoot' || (a.shootTimer ?? 0) > 0) clipKey = 'shoot';
+    else if (st === 'prone') clipKey = 'prone';
+    else if (st === 'shoot' || (a.shootTimer ?? 0) > 0) clipKey = a.prone ? 'prone' : 'shoot';
     else if (st === 'crouch') clipKey = 'crouch';
     else if (st === 'jump' || st === 'fall') clipKey = 'jump';
     else if (speedRatio > 0.06) {
@@ -776,6 +779,7 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
       death: ['idle'],
       shoot: ['run', 'idle'],
       crouch: ['idle'],
+      prone: ['crouch', 'idle'],
       jump: ['fall', 'idle'],
       run: ['idle'],
     };
@@ -865,6 +869,7 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
   const rising = is3D ? a.vy >= 0 : a.vy < 0;
 
   const isCrouching = a.animState === 'crouch';
+  const isProne = a.animState === 'prone' || a.prone === true;
   const isShooting = a.animState === 'shoot';
 
   if (a.heroPose) {
@@ -1014,6 +1019,24 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
     headPitch = rising ? -0.1 : 0.12;
     hoodFlap = rising ? 0.35 : 0.78;
     tailSwing = rising ? -0.15 : 0.48;
+  } else if (isProne) {
+    // Flat on stomach, gun forward (FF prone) — body pitched down, head raised
+    const crawl = speedRatio > 0.03 ? Math.sin(a.runCycle * 1.7) : Math.sin(a.time * 2.0) * 0.03;
+    rollZ = -1.34;
+    rollPosY = 0.3;
+    pelvisY = 0;
+    spineLean = -0.16;
+    hipL = 0.06 + crawl * 0.16;
+    hipR = -0.04 - crawl * 0.16;
+    kneeL = -0.14 - Math.abs(crawl) * 0.12;
+    kneeR = -0.14 - Math.abs(crawl) * 0.12;
+    shL = 1.42;
+    shR = 1.3;
+    elL = 0.38;
+    elR = 0.3;
+    headPitch = 1.06;
+    hoodFlap = 0.14;
+    tailSwing = 0.12;
   } else if (isCrouching) {
     // Low tactical crouch behind crates/cars
     const c = a.runCycle;
@@ -1126,6 +1149,7 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
       wRotZ = 0.42;
       wRotY = -0.35;
     }
+    if (isProne) wRotZ += 1.3; // body pitched flat: bring the gun back to horizontal
     rig.weaponPivot.position.x = THREE.MathUtils.damp(rig.weaponPivot.position.x, wPosX, 16, safeDt);
     rig.weaponPivot.position.y = THREE.MathUtils.damp(rig.weaponPivot.position.y, wPosY, 16, safeDt);
     rig.weaponPivot.position.z = THREE.MathUtils.damp(rig.weaponPivot.position.z, wPosZ, 16, safeDt);
@@ -2360,6 +2384,7 @@ export interface ExternalCharacterTemplate {
 function normalizeExternalClipName(raw: string): string | null {
   const n = raw.toLowerCase();
   if (n.includes('death') || n.includes('die') || n.includes('dying') || n.includes('knock')) return 'death';
+  if (n.includes('prone')) return 'prone';
   if (n.includes('crouch')) return 'crouch';
   if (n.includes('jump')) return 'jump';
   if (n.includes('fall')) return 'fall';

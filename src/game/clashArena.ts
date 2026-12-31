@@ -926,7 +926,8 @@ export function stepClashPlayer(
   else if (player.dashTimer > 0) player.animState = 'dash';
   else if (player.shootAnimTimer > 0) player.animState = 'shoot';
   else if (!player.onGround) player.animState = player.vy >= 0 ? 'jump' : 'fall';
-  else if (player.crouching || player.prone) player.animState = 'crouch';
+  else if (player.prone) player.animState = 'prone';
+  else if (player.crouching) player.animState = 'crouch';
   else if (finalSpeed > 0.5) player.animState = 'run';
   else player.animState = 'idle';
 

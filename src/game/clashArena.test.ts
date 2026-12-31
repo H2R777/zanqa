@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CLASH_CROUCH_SPEED,
   CLASH_MOVE_SPEED,
   CLASH_RESPAWN_DELAY_SEC,
   assignBalancedTeam,
@@ -388,5 +389,41 @@ describe('Clash Shoot Arena', () => {
     assert.ok(btnSprint > keyboard * 1.15, `run button sprint=${btnSprint} vs keyboard=${keyboard}`);
     const crouchSprint = runSpeed({ sprintHeld: true, crouchHeld: true });
     assert.ok(crouchSprint < keyboard * 0.8, `crouch+sprint=${crouchSprint}`);
+  });
+
+  it('prone: distinct animState, slowest crawl, cancels crouch and sprint', () => {
+    const emptyMap = { halfW: 30, halfD: 30, wallHeight: 5, covers: [], spawns: [] };
+    const baseInput = {
+      moveForward: 1,
+      moveRight: 0,
+      camYaw: Math.PI / 2,
+      camPitch: 0,
+      jumpHeld: false,
+      jumpJustPressed: false,
+      jumpJustReleased: false,
+      dashJustPressed: false,
+      crouchHeld: false,
+      adsHeld: false,
+      fireHeld: false,
+    };
+    const mk = () => createClashPlayer({ id: 's', team: 'A', x: 0, y: 0, z: 0, yaw: Math.PI / 2 }, 'A', 'ak47');
+
+    const p = mk();
+    for (let i = 0; i < 40; i++) stepClashPlayer(p, { ...baseInput, proneHeld: true }, emptyMap, 0.04);
+    assert.equal(p.prone, true);
+    assert.equal(p.crouching, false);
+    assert.equal(p.animState, 'prone');
+    const proneSpeed = Math.hypot(p.vx, p.vz);
+    assert.ok(proneSpeed > 0.5 && proneSpeed < CLASH_CROUCH_SPEED * 0.8, `proneSpeed=${proneSpeed}`);
+
+    const p2 = mk();
+    for (let i = 0; i < 40; i++) stepClashPlayer(p2, { ...baseInput, proneHeld: true, sprintHeld: true }, emptyMap, 0.04);
+    assert.equal(p2.animState, 'prone');
+    assert.ok(Math.hypot(p2.vx, p2.vz) < CLASH_CROUCH_SPEED * 0.8, `prone+sprint=${Math.hypot(p2.vx, p2.vz)}`);
+
+    const p3 = mk();
+    for (let i = 0; i < 5; i++) stepClashPlayer(p3, { ...baseInput, crouchHeld: true }, emptyMap, 0.04);
+    assert.equal(p3.animState, 'crouch');
+    assert.equal(p3.prone, false);
   });
 });

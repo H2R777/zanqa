@@ -214,7 +214,8 @@ export type PlayerAnimState =
   | 'knockdown'
   | 'getup'
   | 'shoot'
-  | 'crouch';
+  | 'crouch'
+  | 'prone';
 
 export type GameMode = 'parkour' | 'shoot' | 'ronda';
 export type ShootFormat = '1v1' | '2v2' | '4v4' | 'ffa';
