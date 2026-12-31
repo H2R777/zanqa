@@ -2454,12 +2454,38 @@ export function createExternalRig(
     const mesh = o as THREE.Mesh;
     if (mesh.isMesh) mesh.castShadow = true;
   });
-  // Normalize to ~1.85m tall with feet on the ground (FBX units vary wildly)
-  const box = new THREE.Box3().setFromObject(root);
-  const size = box.getSize(new THREE.Vector3());
-  const scale = size.y > 0.01 ? 1.85 / size.y : 1;
-  root.scale.setScalar(scale);
-  root.position.y = -box.min.y * scale;
+  // Consistent bind: SkeletonUtils.clone rebinds skins while cloned
+  // matrixWorld values are still stale, which corrupts bindMatrix /
+  // boneInverses for cm-unit Mixamo rigs (measured height came out
+  // ~0.019 instead of ~1.9, making characters render ~100x too large).
+  // Update the whole hierarchy first, then rebind every skinned mesh
+  // against its current world matrix so inverses match the bones.
+  root.updateWorldMatrix(true, true);
+  root.traverse((o) => {
+    const mesh = o as THREE.SkinnedMesh;
+    if (mesh.isSkinnedMesh && mesh.skeleton) {
+      mesh.skeleton.calculateInverses();
+      mesh.bind(mesh.skeleton, mesh.matrixWorld);
+      mesh.boundingBox = null;
+      mesh.boundingSphere = null;
+    }
+  });
+  const group = new THREE.Group();
+  group.add(root);
+  // Normalize to ~1.85m tall with feet on the ground (iterative, so the
+  // result is correct regardless of the source model's units/bind pose)
+  for (let i = 0; i < 3; i++) {
+    group.updateWorldMatrix(true, true);
+    const box = new THREE.Box3().setFromObject(group);
+    const h = box.getSize(new THREE.Vector3()).y;
+    if (!(h > 0.01)) break;
+    const f = 1.85 / h;
+    if (Math.abs(f - 1) < 0.01) break;
+    root.scale.multiplyScalar(f);
+  }
+  group.updateWorldMatrix(true, true);
+  const finalBox = new THREE.Box3().setFromObject(group);
+  root.position.y -= finalBox.min.y;
 
   let hand: THREE.Object3D | null = null;
   root.traverse((o) => {
@@ -2476,8 +2502,6 @@ export function createExternalRig(
   weaponPivot.position.set(0, -0.08, 0.12);
 
   const mixer = new THREE.AnimationMixer(root);
-  const group = new THREE.Group();
-  group.add(root);
 
   const dummyMat = new THREE.MeshStandardMaterial({ color: 0x000000 });
   const mkDummy = (): THREE.Mesh => {
