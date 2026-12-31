@@ -249,6 +249,7 @@ export interface RemotePlayerInterpolator {
   onGround: boolean;
   animState: PlayerAnimState;
   ads: boolean;
+  prone: boolean;
   knockedDown: boolean;
   knockdownTimer: number;
   knockdownDirX: number;
@@ -1176,6 +1177,7 @@ export function createRemoteInterpolator(id: string): RemotePlayerInterpolator {
     onGround: true,
     animState: 'idle',
     ads: false,
+    prone: false,
     knockedDown: false,
     knockdownTimer: 0,
     knockdownDirX: 0,
@@ -1204,6 +1206,7 @@ export function applyRemotePacket(
   state.onGround = pkt.onGround;
   state.animState = pkt.animState;
   state.ads = pkt.ads ?? false;
+  state.prone = pkt.prone === true;
   state.knockedDown = pkt.knockedDown;
   state.knockdownTimer = pkt.knockdownTimer;
   state.knockdownDirX = pkt.knockdownDirX;

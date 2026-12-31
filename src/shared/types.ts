@@ -422,6 +422,7 @@ export interface PlayerSyncPacket {
   kills?: number;
   deaths?: number;
   crouching?: boolean;
+  prone?: boolean;
   ads?: boolean;
 }
 

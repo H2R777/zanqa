@@ -9,6 +9,7 @@ export type ClashActionId =
   | 'run'
   | 'dash'
   | 'crouch'
+  | 'prone'
   | 'ads'
   | 'push'
   | 'ice'
@@ -27,6 +28,7 @@ export const CLASH_ACTION_IDS: ClashActionId[] = [
   'run',
   'dash',
   'crouch',
+  'prone',
   'ads',
   'push',
   'ice',
@@ -44,6 +46,7 @@ export const CLASH_ACTION_LABELS: Record<ClashActionId, string> = {
   run: 'Run (Sprint)',
   dash: 'Dash',
   crouch: 'Crouch',
+  prone: 'Prone',
   ads: 'ADS (Aim)',
   push: 'Push',
   ice: 'Ice Wall',
@@ -61,6 +64,7 @@ export const DEFAULT_CLASH_KEYBINDS: ClashKeybinds = {
   run: 'ShiftRight',
   dash: 'ShiftLeft',
   crouch: 'KeyC',
+  prone: 'KeyX',
   ads: 'KeyQ',
   push: 'KeyF',
   ice: 'KeyG',

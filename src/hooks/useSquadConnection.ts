@@ -149,6 +149,7 @@ export interface SquadConnectionState {
     kills?: number;
     deaths?: number;
     crouching?: boolean;
+    prone?: boolean;
     ads?: boolean;
   }) => void;
   sendPush: (payload: {
@@ -1132,6 +1133,7 @@ export function useSquadConnection(): SquadConnectionState {
           kills: typeof data.kills === 'number' ? data.kills : undefined,
           deaths: typeof data.deaths === 'number' ? data.deaths : undefined,
           crouching: typeof data.crouching === 'boolean' ? data.crouching : undefined,
+          prone: typeof data.prone === 'boolean' ? data.prone : undefined,
         };
         // Store directly into mutable ref for 60Hz rendering with zero React rerender lag!
         remoteStatesRef.current.set(id, pkt);

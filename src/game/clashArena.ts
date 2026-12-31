@@ -54,6 +54,8 @@ export const CLASH_PLAYER_MAX_HP = 200;
 export const CLASH_RESPAWN_DELAY_SEC = 3.0;
 export const CLASH_MOVE_SPEED = 7.6;
 export const CLASH_CROUCH_SPEED = 4.2;
+export const CLASH_PRONE_SPEED = 2.1;
+export const CLASH_PRONE_HEIGHT = 0.85;
 export const CLASH_ADS_SPEED_MULT = 0.68;
 /** Free Fire sprint multiplier when the run stick is pushed fully or RUN held. */
 export const CLASH_SPRINT_MULT = 1.25;
@@ -162,6 +164,7 @@ export interface ClashPlayerState extends Player3DState {
   respawnTimer: number;
   fireCooldown: number;
   crouching: boolean;
+  prone: boolean;
   ads: boolean;
   kills: number;
   deaths: number;
@@ -189,6 +192,8 @@ export interface ClashInput {
   analogMag?: number;
   /** Dedicated run/sprint held (HUD RUN toggle or sprint key). */
   sprintHeld?: boolean;
+  /** Prone (lying flat) held/toggled. */
+  proneHeld?: boolean;
 }
 
 export interface ClashTargetPlayer {
@@ -198,6 +203,7 @@ export interface ClashTargetPlayer {
   z: number;
   alive: boolean;
   crouching?: boolean;
+  prone?: boolean;
   team?: TeamId;
 }
 
@@ -335,6 +341,7 @@ export function createClashPlayer(
     respawnTimer: 0,
     fireCooldown: 0,
     crouching: false,
+    prone: false,
     ads: false,
     kills: 0,
     deaths: 0,
@@ -360,7 +367,7 @@ export function rayIntersectPlayer(
   maxDist: number
 ): { t: number; x: number; y: number; z: number; headshot: boolean } | null {
   if (!target.alive) return null;
-  const h = target.crouching ? CLASH_CROUCH_HEIGHT : PLAYER3D_HEIGHT;
+  const h = target.prone ? CLASH_PRONE_HEIGHT : target.crouching ? CLASH_CROUCH_HEIGHT : PLAYER3D_HEIGHT;
   const hit = rayIntersectAABB(
     ox,
     oy,
@@ -389,10 +396,10 @@ export function rayIntersectPlayer(
   };
 }
 
-export function getEyePosition(player: Pick<ClashPlayerState, 'x' | 'y' | 'z' | 'crouching'>) {
+export function getEyePosition(player: Pick<ClashPlayerState, 'x' | 'y' | 'z' | 'crouching' | 'prone'>) {
   return {
     x: player.x,
-    y: player.y + (player.crouching ? 1.02 : 1.46),
+    y: player.y + (player.prone ? 0.92 : player.crouching ? 1.02 : 1.46),
     z: player.z,
   };
 }
@@ -433,8 +440,8 @@ export function computeAimAssist(
   let best: { id: string; angle: number; yaw: number; pitch: number } | null = null;
   for (const t of enemies) {
     if (!t.alive) continue;
-    const chestY = t.y + (t.crouching ? 0.68 : 1.02);
-    const headY = t.y + (t.crouching ? 1.12 : 1.5);
+    const chestY = t.y + (t.prone ? 0.42 : t.crouching ? 0.68 : 1.02);
+    const headY = t.y + (t.prone ? 0.7 : t.crouching ? 1.12 : 1.5);
     const rr = Math.max(0, Math.min(1, riseT));
     const aimY = chestY + (headY - chestY) * rr;
     const dx = t.x - eye.x;
@@ -562,7 +569,7 @@ export function resolveClashShot(
 
 /** Over-the-shoulder TPS camera with ADS zoom & cover-box pull-in. */
 export function computeClashCamera(
-  player: Pick<ClashPlayerState, 'x' | 'y' | 'z' | 'crouching' | 'ads'>,
+  player: Pick<ClashPlayerState, 'x' | 'y' | 'z' | 'crouching' | 'prone' | 'ads'>,
   camYaw: number,
   camPitch: number,
   map: ClashArenaMap
@@ -575,7 +582,7 @@ export function computeClashCamera(
 
   const dist = player.ads ? 2.65 : 4.55;
   const shoulder = player.ads ? 0.68 : 0.86;
-  const targetHeight = player.crouching ? 1.12 : 1.5;
+  const targetHeight = player.prone ? 0.85 : player.crouching ? 1.12 : 1.5;
 
   const pivotX = player.x + rightX * shoulder * 0.6;
   const pivotY = player.y + targetHeight;
@@ -691,7 +698,8 @@ export function stepClashPlayer(
   }
 
   const stunned = player.knockdownTimer > 0 || player.getupTimer > 0 || wasKnocked;
-  player.crouching = !stunned && input.crouchHeld && player.onGround;
+  player.prone = !stunned && input.proneHeld === true && player.onGround && !input.crouchHeld;
+  player.crouching = !stunned && input.crouchHeld && player.onGround && !player.prone;
   player.ads = !stunned && input.adsHeld;
 
   if (!stunned && input.jumpJustPressed) {
@@ -733,10 +741,10 @@ export function stepClashPlayer(
   // Partial tilt walks (move.mag scales it); crouch, ADS and airborne cancel.
   const analogTilt = input.fromAnalog ? Math.min(1, Math.max(0, input.analogMag ?? move.mag)) : 0;
   const sprinting =
-    !player.crouching && !player.ads && player.onGround && (input.sprintHeld === true || analogTilt > 0.92);
+    !player.prone && !player.crouching && !player.ads && player.onGround && (input.sprintHeld === true || analogTilt > 0.92);
   const sprintMult = sprinting ? CLASH_SPRINT_MULT : 1;
 
-  const baseSpeed = player.crouching ? CLASH_CROUCH_SPEED : CLASH_MOVE_SPEED;
+  const baseSpeed = player.prone ? CLASH_PRONE_SPEED : player.crouching ? CLASH_CROUCH_SPEED : CLASH_MOVE_SPEED;
   const maxSpd = baseSpeed * weapon.moveSpeedMult * sprintMult * (player.ads ? CLASH_ADS_SPEED_MULT : 1);
 
   if (player.dashTimer > 0) {
@@ -768,6 +776,7 @@ export function stepClashPlayer(
     player.coyoteTimer = 0;
     player.jumpBufferTimer = 0;
     player.crouching = false;
+    player.prone = false;
     player.scaleX = 0.86;
     player.scaleY = 1.16;
     out.jumped = true;
@@ -802,7 +811,7 @@ export function stepClashPlayer(
     }
   }
 
-  const bodyH = player.crouching ? CLASH_CROUCH_HEIGHT : PLAYER3D_HEIGHT;
+  const bodyH = player.prone ? CLASH_PRONE_HEIGHT : player.crouching ? CLASH_CROUCH_HEIGHT : PLAYER3D_HEIGHT;
 
   // Collide player with cover boxes (landing on top of low crates/cars OR horizontal push-out)
   for (const c of map.covers) {
@@ -917,7 +926,7 @@ export function stepClashPlayer(
   else if (player.dashTimer > 0) player.animState = 'dash';
   else if (player.shootAnimTimer > 0) player.animState = 'shoot';
   else if (!player.onGround) player.animState = player.vy >= 0 ? 'jump' : 'fall';
-  else if (player.crouching) player.animState = 'crouch';
+  else if (player.crouching || player.prone) player.animState = 'crouch';
   else if (finalSpeed > 0.5) player.animState = 'run';
   else player.animState = 'idle';
 

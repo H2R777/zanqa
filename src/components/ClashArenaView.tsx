@@ -7,6 +7,8 @@ import {
   ChevronRight,
   Crosshair,
   Eye,
+  Hand,
+  Heart,
   Keyboard,
   Maximize2,
   Mic,
@@ -192,6 +194,7 @@ interface ArenaHudSnapshot {
   reloading: boolean;
   reloadPct: number;
   sprinting: boolean;
+  prone: boolean;
   pushCooldown: number;
   inPushRange: boolean;
   remoteCount: number;
@@ -222,6 +225,21 @@ interface ArenaHudSnapshot {
 }
 
 const JOYSTICK_MAX_PX = 58;
+
+/** Simple side-profile gun silhouettes for the FF-style weapon panel. */
+function WeaponSilhouette({ id, className }: { id: WeaponId; className?: string }) {
+  const d =
+    id === 'ak47'
+      ? 'M1 8h9l3-3h11l2 3h20l17 1v3H46l-1 2h-7l-2 6h-5l2-6h-9l-3 5h-4l2-5H8l1 4H5L4 11H1Z M57 4h2v5h-2Z'
+      : id === 'ump45'
+        ? 'M5 7h25l4-2h6l2 2h11l7 1v3h-8l-2 5h-5l2-5H35l-1 6h-5l1-6H15l-3 4H7l2-4H5Z'
+        : 'M3 10h11l3-4h17l2 2h18l8 1v3h-8l-2 2h-8l-1 5h-5l1-5H27l-2 4h-4l1-4H9l1 3H6L5 12H3Z';
+  return (
+    <svg viewBox="0 0 64 20" className={className} fill="currentColor" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
 const SPARK_COUNT = 36;
 
 export function ClashArenaView({
@@ -309,6 +327,7 @@ export function ClashArenaView({
     reloading: false,
     reloadPct: 0,
     sprinting: false,
+    prone: false,
     pushCooldown: 0,
     inPushRange: false,
     remoteCount: 0,
@@ -380,6 +399,8 @@ export function ClashArenaView({
   const iceMeshesRef = useRef(new Map<string, THREE.Mesh>());
   const remoteShootUntilRef = useRef(new Map<string, number>());
   const remoteDeathAtRef = useRef(new Map<string, number>());
+  const remoteLastShotRef = useRef(new Map<string, number>());
+  const minimapRef = useRef<HTMLCanvasElement | null>(null);
   const assistLockIdRef = useRef<string | null>(null);
   const assistRiseRef = useRef(0);
   const placeIceWallRef = useRef<((id: string, ownerId: string, x: number, y: number, z: number, yaw: number) => void) | null>(null);
@@ -398,6 +419,7 @@ export function ClashArenaView({
     ads: false,
     fire: false,
     runKey: false,
+    prone: false,
   });
   const edgesRef = useRef({
     jumpPressed: false,
@@ -716,6 +738,7 @@ export function ClashArenaView({
         } else if (action === 'crouch') heldRef.current.crouch = true;
         else if (action === 'ads') heldRef.current.ads = !heldRef.current.ads;
         else if (action === 'run') heldRef.current.runKey = true;
+        else if (action === 'prone' && !e.repeat) heldRef.current.prone = !heldRef.current.prone;
         else if (action === 'dash') edgesRef.current.dashPressed = true;
         else if (action === 'reload') edgesRef.current.reloadPressed = true;
         else if (action === 'push') edgesRef.current.pushPressed = true;
@@ -924,6 +947,95 @@ export function ClashArenaView({
     // Remote players map
     const remoteRigs = new Map<string, RemoteCombatEntry>();
 
+    // Rotating FF-style minimap: player centered facing up, mates in cyan,
+    // enemies revealed when they fire (or when very close).
+    const drawMinimap = (nowSec: number) => {
+      const cv = minimapRef.current;
+      const pl = playerRef.current;
+      const arenaMapMm = mapRef.current;
+      if (!cv || !pl || !arenaMapMm) return;
+      const ctx = cv.getContext('2d');
+      if (!ctx) return;
+      const W = cv.width;
+      const H = cv.height;
+      ctx.clearRect(0, 0, W, H);
+      ctx.fillStyle = 'rgba(10, 18, 32, 0.9)';
+      ctx.fillRect(0, 0, W, H);
+      const R = 46;
+      const scale = W / 2 / R;
+      const fx = Math.sin(camYawRef.current);
+      const fz = Math.cos(camYawRef.current);
+      const rx = Math.cos(camYawRef.current);
+      const rz = -Math.sin(camYawRef.current);
+      const toMap = (wx: number, wz: number): [number, number] => {
+        const dx = wx - pl.x;
+        const dz = wz - pl.z;
+        return [W / 2 + (dx * rx + dz * rz) * scale, H / 2 - (dx * fx + dz * fz) * scale];
+      };
+      ctx.strokeStyle = 'rgba(56,189,248,0.55)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      const bounds: Array<[number, number]> = [
+        [-arenaMapMm.halfW, -arenaMapMm.halfD],
+        [arenaMapMm.halfW, -arenaMapMm.halfD],
+        [arenaMapMm.halfW, arenaMapMm.halfD],
+        [-arenaMapMm.halfW, arenaMapMm.halfD],
+      ];
+      bounds.forEach(([wx, wz], i) => {
+        const [mx, my] = toMap(wx, wz);
+        if (i === 0) ctx.moveTo(mx, my);
+        else ctx.lineTo(mx, my);
+      });
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.20)';
+      for (const c of arenaMapMm.covers) {
+        if (Math.hypot(c.x - pl.x, c.z - pl.z) > R + 6) continue;
+        ctx.beginPath();
+        const pts: Array<[number, number]> = [
+          [c.x - c.w / 2, c.z - c.d / 2],
+          [c.x + c.w / 2, c.z - c.d / 2],
+          [c.x + c.w / 2, c.z + c.d / 2],
+          [c.x - c.w / 2, c.z + c.d / 2],
+        ];
+        pts.forEach(([wx, wz], i) => {
+          const [mx, my] = toMap(wx, wz);
+          if (i === 0) ctx.moveTo(mx, my);
+          else ctx.lineTo(mx, my);
+        });
+        ctx.closePath();
+        ctx.fill();
+      }
+      for (const [id, pkt] of squadRef.current.remoteStatesRef.current) {
+        if (pkt.alive === false) continue;
+        const st = remoteInterpRef.current.get(id);
+        const wx = st?.x ?? pkt.x;
+        const wz = st?.z ?? pkt.z;
+        const dist = Math.hypot(wx - pl.x, wz - pl.z);
+        if (dist > R) continue;
+        const isMate = pl.team !== 'ffa' && pkt.team === pl.team;
+        const freshShot = nowSec - (remoteLastShotRef.current.get(id) ?? -99) < 4;
+        if (!isMate && !freshShot && dist > 11) continue;
+        const [mx, my] = toMap(wx, wz);
+        ctx.fillStyle = isMate ? '#38bdf8' : '#fb7185';
+        ctx.beginPath();
+        ctx.arc(mx, my, 5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(W / 2, H / 2 - 8);
+      ctx.lineTo(W / 2 - 6, H / 2 + 6);
+      ctx.lineTo(W / 2 + 6, H / 2 + 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      ctx.stroke();
+    };
+
     // DOM nameplates (name + HP bar) projected over remote players each frame.
     const plateEls = new Map<
       string,
@@ -987,7 +1099,7 @@ export function ClashArenaView({
           rec.root.style.display = 'none';
           continue;
         }
-        _plateV.set(st.x, st.y + (pkt.crouching ? 1.5 : 2.12), st.z).project(camera);
+        _plateV.set(st.x, st.y + (pkt.prone ? 1.15 : pkt.crouching ? 1.5 : 2.12), st.z).project(camera);
         if (_plateV.z > 1 || _plateV.z < -1 || _plateV.x < -1.08 || _plateV.x > 1.08 || _plateV.y < -1.08 || _plateV.y > 1.08) {
           rec.root.style.display = 'none';
           continue;
@@ -1125,6 +1237,7 @@ export function ClashArenaView({
           fromAnalog: usingJoy,
           analogMag: usingJoy ? Math.min(1, joyMag) : undefined,
           sprintHeld: sprintToggleRef.current || heldRef.current.runKey,
+          proneHeld: heldRef.current.prone,
         };
         edgesRef.current.jumpPressed = false;
         edgesRef.current.jumpReleased = false;
@@ -1240,6 +1353,7 @@ export function ClashArenaView({
               z: rState.z,
               alive: pkt?.alive !== false,
               crouching: pkt?.crouching,
+              prone: pkt?.prone,
               team: pkt?.team,
             });
           }
@@ -1426,6 +1540,7 @@ export function ClashArenaView({
         const showCorpse = !isAliveNow && deathAt !== undefined && elapsed - deathAt < 1.1;
         entry.rig.group.visible = isAliveNow || showCorpse;
         const shootLeft = Math.max(0, ((remoteShootUntilRef.current.get(id) ?? 0) - performance.now()) / 1000);
+        if (shootLeft > 0) remoteLastShotRef.current.set(id, elapsed);
         entry.rig.group.position.set(interp.x, interp.y, interp.z);
         animateRunnerRig(
           entry.rig,
@@ -1436,7 +1551,7 @@ export function ClashArenaView({
             onGround: interp.onGround,
             facing: Math.sin(interp.yaw) >= 0 ? 1 : -1,
             yaw: interp.yaw,
-            animState: showCorpse ? 'knockdown' : shootLeft > 0 ? 'shoot' : pkt.crouching ? 'crouch' : interp.animState,
+            animState: showCorpse ? 'knockdown' : shootLeft > 0 ? 'shoot' : (pkt.crouching || interp.prone) ? 'crouch' : interp.animState,
             shootTimer: shootLeft,
             ads: interp.ads,
             pushTimer: interp.pushAnimTimer,
@@ -1526,6 +1641,7 @@ export function ClashArenaView({
           kills: p.kills,
           deaths: p.deaths,
           crouching: p.crouching,
+          prone: p.prone,
           ads: p.ads,
         });
       }
@@ -1627,6 +1743,7 @@ export function ClashArenaView({
       }
 
       updateNameplates();
+      drawMinimap(elapsed);
       renderer.render(scene, camera);
 
       // Throttled HUD sync (~15Hz) so React stays silky smooth
@@ -1662,6 +1779,7 @@ export function ClashArenaView({
               ? Math.max(0, Math.min(1, 1 - (reloadUntilRef.current - performance.now()) / (getWeaponById(reloadForRef.current).reloadTimeSec * 1000)))
               : 0,
           sprinting: Math.hypot(p.vx, p.vz) > 8.6 && p.onGround && !p.crouching,
+          prone: p.prone,
           pushCooldown: p.pushCooldown,
           inPushRange: Boolean(pushMatch),
           remoteCount: liveRemoteIds.size,
@@ -1936,7 +2054,7 @@ export function ClashArenaView({
     return {
       left: `${cfg.xPct}%`,
       top: `${cfg.yPct}%`,
-      transform: `translate(-50%, -50%) scale(${cfg.scale})`,
+      transform: `translate(-50%, -50%) scale(${cfg.scale * (finePointer ? 0.78 : 1.12)})`,
       opacity: editingHud ? Math.max(0.55, cfg.opacity) : cfg.opacity,
       zIndex: editingHud ? (selectedHudCtrl === id ? 55 : 50) : 30,
     };
@@ -2006,6 +2124,11 @@ export function ClashArenaView({
     setJoyBase((b) => ({ ...b, active: false }));
   }, []);
 
+  const sbPlayers = squad.arenaScoreboard?.players ?? [];
+  const rosterPlayers =
+    effectiveFormat === 'ffa'
+      ? [...sbPlayers].sort((a, b) => b.kills - a.kills).slice(0, 5)
+      : sbPlayers.filter((p) => p.memberId === squad.memberId || p.team === hud.team);
   const activeWeaponDef = getWeaponById(hud.weapon);
   const maxPlayers = getMaxPlayersForFormat(effectiveFormat);
   const hpPct = Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100));
@@ -2157,9 +2280,16 @@ export function ClashArenaView({
           </div>
         )}
 
+        {/* Minimap (rotating, FF-style) */}
+        {!editingHud && (
+          <div className="pointer-events-none fixed left-2.5 top-2.5 z-30 overflow-hidden rounded-xl border border-white/35 shadow-lg" aria-hidden="true">
+            <canvas ref={minimapRef} width={264} height={264} className={`block ${finePointer ? 'h-[104px] w-[104px]' : 'h-[124px] w-[124px] sm:h-[132px] sm:w-[132px]'}`} />
+          </div>
+        )}
+
         {/* Top Bar: Scoreboard (center) + Utility Controls (right) + Kill Feed (left) */}
         {!editingHud && (
-        <div className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-2.5 sm:p-3.5">
+        <div className="pointer-events-none fixed inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-2.5 sm:p-3.5" style={{ paddingLeft: finePointer ? 124 : 142 }}>
           {/* Left: Mode badge + Room code waiting pill */}
           <div className="flex flex-col gap-1.5 min-w-0">
             <div className="hud-surface rounded-lg px-2.5 py-1 flex items-center gap-2 border border-white/15">
@@ -2286,9 +2416,34 @@ export function ClashArenaView({
         </div>
         )}
 
-        {/* Compact Kill Feed (top-right under buttons) */}
-        {!editingHud && killFeed.length > 0 && (
-          <div className="pointer-events-none fixed right-3 top-14 z-30 flex flex-col items-end gap-1">
+        {/* Left column under the minimap: squad roster + kill feed (FF-style) */}
+        {!editingHud && (rosterPlayers.length > 0 || killFeed.length > 0) && (
+          <div className="pointer-events-none fixed left-2.5 top-[148px] z-30 flex w-[142px] flex-col gap-1.5">
+            {rosterPlayers.length > 0 && (
+              <div className="flex flex-col gap-[3px]" aria-label="Squad status">
+                {rosterPlayers.map((rp, i) => {
+                  const pct = Math.max(0, Math.min(100, (rp.hp / CLASH_PLAYER_MAX_HP) * 100));
+                  const isSelf = rp.memberId === squad.memberId;
+                  return (
+                    <div
+                      key={rp.memberId}
+                      className={`flex items-center gap-1.5 rounded-md border bg-black/40 px-1.5 py-[3px] backdrop-blur-sm ${isSelf ? 'border-[var(--color-sunset-gold)]/70' : 'border-white/15'} ${rp.alive ? '' : 'opacity-55'}`}
+                    >
+                      <span
+                        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm text-[9px] font-black text-[#0b0614]"
+                        style={{ backgroundColor: ['#38bdf8', '#fbbf24', '#fb7185', '#a78bfa', '#34d399', '#f472b6'][i % 6] }}
+                      >
+                        {rp.alive ? i + 1 : '✕'}
+                      </span>
+                      <span className={`min-w-0 flex-1 truncate text-[10px] font-bold ${isSelf ? 'text-white' : 'text-[var(--color-sand-cream)]'}`}>{rp.name}</span>
+                      <span className="h-1.5 w-9 shrink-0 overflow-hidden rounded-full bg-white/15">
+                        <span className="block h-full transition-all duration-150" style={{ width: `${pct}%`, backgroundColor: pct > 50 ? '#22c55e' : pct > 25 ? '#f59e0b' : '#f43f5e' }} />
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
             {killFeed.map((kf) => (
               <div
                 key={kf.id}
@@ -2305,7 +2460,68 @@ export function ClashArenaView({
           </div>
         )}
 
-        {/* Customizable HP Bar + Infinite Ammo Weapon Switcher */}
+        {/* FF-style ammo + weapon panel (top-right, fixed) */}
+        {!editingHud && (
+          <div className="pointer-events-none fixed right-2.5 top-[54px] z-30 w-[196px] sm:w-[228px]">
+            <div className={`rounded-lg border bg-black/45 px-2.5 py-1.5 backdrop-blur-sm ${hud.ammoInMag === 0 ? 'border-[#f43f5e]/80' : 'border-white/25'}`}>
+              <div className="flex items-end justify-between gap-2">
+                <div className="min-w-0">
+                  <div className={`text-[9px] font-bold tracking-widest ${hud.reloading ? 'text-[#f59e0b]' : 'text-[var(--color-sand-muted)]'}`}>
+                    {hud.reloading ? 'RELOADING…' : 'AUTO'}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Reload weapon"
+                    title={`Reload (${formatKeyCode(keybinds.reload)})`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      edgesRef.current.reloadPressed = true;
+                    }}
+                    className="pointer-events-auto font-display text-[26px] font-black leading-none"
+                    style={{ color: hud.reloading ? '#f59e0b' : hud.ammoInMag === 0 ? '#f43f5e' : hud.ammoInMag <= 6 ? '#fbbf24' : '#ffffff' }}
+                  >
+                    {hud.ammoInMag}
+                    <span className="text-[12px] font-bold text-[var(--color-sand-muted)]"> / ∞</span>
+                  </button>
+                </div>
+                <WeaponSilhouette id={hud.weapon} className="h-7 w-auto shrink-0 text-white/90" />
+              </div>
+              <div className="mt-1.5 h-[5px] overflow-hidden rounded-full bg-white/15" aria-hidden="true">
+                <div
+                  className="h-full transition-[width] duration-100"
+                  style={{
+                    width: `${hud.reloading ? hud.reloadPct * 100 : (hud.ammoInMag / hud.magSize) * 100}%`,
+                    backgroundColor: hud.reloading ? '#f59e0b' : hud.ammoInMag === 0 ? '#f43f5e' : '#ffffff',
+                  }}
+                />
+              </div>
+            </div>
+            <div className="pointer-events-auto mt-1.5 flex gap-1.5">
+              {WEAPON_LIST.map((w) => {
+                const active = hud.weapon === w.id;
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    data-testid={`panel-weapon-${w.id}`}
+                    onClick={() => switchWeapon(w.id)}
+                    className={`relative flex-1 rounded-md border px-1 pb-1 pt-1.5 transition-colors ${active ? 'border-[#f5c518] bg-white/15' : 'border-white/25 bg-black/40 hover:border-white/50'}`}
+                  >
+                    <WeaponSilhouette id={w.id} className="mx-auto h-5 w-auto text-white/90" />
+                    <span
+                      className="absolute bottom-0.5 left-1 font-mono-tabular text-[10px] font-black"
+                      style={{ color: active ? activeWeaponDef.accentHex : '#ffffff' }}
+                    >
+                      {active ? hud.ammoInMag : w.magSize}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Customizable HP Bar (weapons + ammo live in the fixed top-right panel) */}
         <div
           data-testid="clash-ctrl-weapons"
           style={getControlStyle('weapons')}
@@ -2323,11 +2539,11 @@ export function ClashArenaView({
             </span>
           )}
           {/* HP Bar */}
-          <div className={`hud-surface rounded-lg px-2.5 py-1 border border-white/15 flex items-center gap-2 min-w-[168px] ${editingHud ? 'pointer-events-none' : ''}`}>
-            <span className="font-mono-tabular text-[11px] font-bold text-white w-8">
+          <div className={`rounded-md px-2 py-1 border border-white/30 bg-black/45 backdrop-blur-sm flex items-center gap-2 min-w-[190px] ${editingHud ? 'pointer-events-none' : ''}`}>
+            <span className="font-mono-tabular text-[13px] font-black text-white w-9">
               {Math.round(hud.hp)}
             </span>
-            <div className="h-2 flex-1 rounded-full bg-white/15 overflow-hidden">
+            <div className="h-[7px] flex-1 rounded-[3px] bg-white/20 overflow-hidden">
               <div
                 className="h-full transition-all duration-100"
                 style={{
@@ -2336,20 +2552,7 @@ export function ClashArenaView({
                 }}
               />
             </div>
-            <button
-              type="button"
-              aria-label="Reload weapon"
-              title={`Reload (${formatKeyCode(keybinds.reload)})`}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (!editingHud) edgesRef.current.reloadPressed = true;
-              }}
-              className="font-mono-tabular text-base font-black leading-none px-0.5"
-              style={{ color: hud.reloading ? '#f59e0b' : hud.ammoInMag === 0 ? '#f43f5e' : hud.ammoInMag <= 6 ? '#fbbf24' : '#ffffff' }}
-            >
-              {hud.reloading ? '···' : hud.ammoInMag}
-            </button>
-            <span className="text-[10px] font-mono-tabular text-[var(--color-sand-muted)]">/ ∞</span>
+            <span className="font-mono-tabular text-[10px] font-bold text-[var(--color-sand-muted)]">/ {hud.maxHp}</span>
           </div>
 
           {hud.reloading && (
@@ -2358,36 +2561,6 @@ export function ClashArenaView({
             </div>
           )}
 
-          {/* Weapon Slots (AK-47 / UMP / MP40) */}
-          <div className={`flex items-center gap-1.5 ${editingHud ? 'pointer-events-none' : ''}`} role="group" aria-label="Select weapon">
-            {WEAPON_LIST.map((w, idx) => {
-              const active = hud.weapon === w.id;
-              return (
-                <button
-                  key={w.id}
-                  type="button"
-                  data-testid={`weapon-${w.id}`}
-                  onClick={() => {
-                    if (!editingHud) switchWeapon(w.id);
-                  }}
-                  className={`px-2.5 py-1.5 rounded-lg border text-xs font-display font-bold tracking-wide inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                    active
-                      ? 'bg-[#1f1636] text-white border-[var(--color-sunset-gold)] shadow-[0_0_14px_rgba(245,158,11,0.35)]'
-                      : 'hud-surface text-[var(--color-sand-muted)] border-white/12 hover:text-white'
-                  }`}
-                >
-                  <span className="text-[9px] font-mono-tabular opacity-65">{idx + 1}</span>
-                  <span>{w.shortName}</span>
-                  <span
-                    className="text-[10px] font-mono-tabular font-bold"
-                    style={{ color: active ? activeWeaponDef.accentHex : undefined }}
-                  >
-                    {active ? hud.ammoInMag : w.magSize}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
         </div>
 
         {/* Customizable Virtual 360° Movement Joystick */}
@@ -2438,18 +2611,15 @@ export function ClashArenaView({
           onPointerMove={handleHudDragMove}
           onPointerUp={handleHudDragEnd}
           onPointerCancel={handleHudDragEnd}
-          className={`pointer-events-auto absolute w-11 h-11 sm:w-12 sm:h-12 rounded-full hud-surface border border-[var(--color-neon-cyan)]/55 flex flex-col items-center justify-center text-[var(--color-neon-cyan)] active:scale-95 shadow-lg touch-none ${getEditRingClass('dash')}`}
+          className={`pointer-events-auto absolute w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-black/45 backdrop-blur-sm border border-white/45 flex items-center justify-center text-white active:scale-95 shadow-lg touch-none ${getEditRingClass('dash')}`}
         >
           {editingHud && (
             <span className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 px-1 py-0.5 rounded bg-[#0f0a1c]/90 border border-white/20 text-[7px] font-mono-tabular uppercase text-[var(--color-neon-cyan)]">
               {CLASH_HUD_LABELS.dash}
             </span>
           )}
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <circle cx="15" cy="4.5" r="2" fill="currentColor" stroke="none" />
-            <path d="M5 12h4l2.5-3.5 3.2 2.2 2.8-.7" />
-            <path d="M11.5 11.5 9.5 16 5.5 19" />
-            <path d="m11.5 11.5 3.8 2.2L14 19.5" />
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M13 2 4.5 13.5H10L9 22l8.5-11.5H12L13 2Z" />
           </svg>
         </button>
 
@@ -2470,10 +2640,10 @@ export function ClashArenaView({
           onPointerMove={handleHudDragMove}
           onPointerUp={handleHudDragEnd}
           onPointerCancel={handleHudDragEnd}
-          className={`pointer-events-auto absolute w-11 h-11 sm:w-12 sm:h-12 rounded-full border flex flex-col items-center justify-center active:scale-95 shadow-lg touch-none transition-colors ${
+          className={`pointer-events-auto absolute w-11 h-11 sm:w-12 sm:h-12 rounded-full border flex items-center justify-center active:scale-95 shadow-lg touch-none transition-colors ${
             hud.sprinting && !editingHud
               ? 'bg-[#f97316] border-white text-white shadow-[0_0_16px_rgba(249,115,22,0.8)]'
-              : 'hud-surface border-[#f97316]/55 text-[#fdba74]'
+              : 'bg-black/45 backdrop-blur-sm border-white/45 text-white'
           } ${getEditRingClass('run')}`}
         >
           {editingHud && (
@@ -2481,12 +2651,14 @@ export function ClashArenaView({
               {CLASH_HUD_LABELS.run}
             </span>
           )}
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="m3 5 6 7-6 7" />
-            <path d="m11 5 6 7-6 7" />
-            <path d="m19 5 3 3.5" opacity="0.45" />
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="15" cy="4.4" r="1.9" fill="currentColor" stroke="none" />
+            <path d="M13.6 8.2 12 12.8" />
+            <path d="M13.2 10 16.2 11.8 14.6 14.4" />
+            <path d="M13.2 10 9.6 11.8" />
+            <path d="M12 12.8 15.4 15 15 19.2" />
+            <path d="M12 12.8 8.4 15.4 9 19.6" />
           </svg>
-          <span className="text-[7px] font-display font-extrabold tracking-wider leading-none mt-0.5">RUN</span>
         </button>
 
         {/* JUMP (تنقاز) */}
@@ -2521,20 +2693,20 @@ export function ClashArenaView({
             }
             heldRef.current.jump = false;
           }}
-          className={`pointer-events-auto absolute w-12 h-12 sm:w-[54px] sm:h-[54px] rounded-full hud-surface border border-[var(--color-sunset-amber)]/60 flex items-center justify-center text-[var(--color-sunset-amber)] active:scale-95 shadow-lg touch-none ${getEditRingClass('jump')}`}
+          className={`pointer-events-auto absolute w-12 h-12 sm:w-[54px] sm:h-[54px] rounded-full bg-black/45 backdrop-blur-sm border border-white/45 flex items-center justify-center text-white active:scale-95 shadow-lg touch-none ${getEditRingClass('jump')}`}
         >
           {editingHud && (
             <span className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 px-1 py-0.5 rounded bg-[#0f0a1c]/90 border border-white/20 text-[7px] font-mono-tabular uppercase text-[var(--color-neon-cyan)]">
               {CLASH_HUD_LABELS.jump}
             </span>
           )}
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <circle cx="12" cy="5.5" r="2" fill="currentColor" stroke="none" />
-            <path d="M7 10.5 12 8.5l5 2" />
-            <path d="M12 8.5v5.5" />
-            <path d="m9.5 14-2 4.5" />
-            <path d="m14.5 14 2.5 3.5" />
-            <path d="M19 7v-3m0 0-2 2m2-2 2 2" strokeWidth="1.8" />
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="14.5" cy="4.6" r="1.9" fill="currentColor" stroke="none" />
+            <path d="M13.2 8.6 11.2 12.6" />
+            <path d="M12.6 10.2 8.6 8.2" />
+            <path d="M12.6 10.2 16.4 11.6" />
+            <path d="M11.2 12.6 8.4 16.6 6.6 20.4" />
+            <path d="M11.2 12.6 14.6 15.8 17.8 16.2" />
           </svg>
         </button>
 
@@ -2551,14 +2723,15 @@ export function ClashArenaView({
             }
             e.stopPropagation();
             heldRef.current.crouch = !heldRef.current.crouch;
+            if (heldRef.current.crouch) heldRef.current.prone = false;
           }}
           onPointerMove={handleHudDragMove}
           onPointerUp={handleHudDragEnd}
           onPointerCancel={handleHudDragEnd}
           className={`pointer-events-auto absolute w-12 h-12 sm:w-[54px] sm:h-[54px] rounded-full border flex items-center justify-center active:scale-95 shadow-lg touch-none transition-colors ${
             hud.crouching && !editingHud
-              ? 'bg-[var(--color-neon-cyan)] border-white text-[#062032]'
-              : 'hud-surface border-white/30 text-[var(--color-sand-cream)]'
+              ? 'bg-[#f5c518] border-white text-black'
+              : 'bg-black/45 backdrop-blur-sm border-white/45 text-white'
           } ${getEditRingClass('crouch')}`}
         >
           {editingHud && (
@@ -2566,11 +2739,50 @@ export function ClashArenaView({
               {CLASH_HUD_LABELS.crouch}
             </span>
           )}
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <circle cx="13" cy="6.5" r="2" fill="currentColor" stroke="none" />
-            <path d="M12 10 9.5 14.5l5 1.2L16 20" />
-            <path d="M9.5 14.5 7 19.5" />
-            <path d="m11.5 10.5 4.2 1.8" />
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="13" cy="4.8" r="1.9" fill="currentColor" stroke="none" />
+            <path d="M12.6 8.8 12.2 13" />
+            <path d="M12.4 10.4 15.4 14" />
+            <path d="M12.2 13 8.2 16.8 8.4 20.6" />
+            <path d="M12.2 13 14.2 16.4 17.6 20" />
+          </svg>
+        </button>
+
+        {/* PRONE (انبطاح) */}
+        <button
+          type="button"
+          data-testid="clash-prone"
+          aria-label="Prone (X)"
+          style={getControlStyle('prone')}
+          onPointerDown={(e) => {
+            if (editingHud) {
+              handleHudDragStart('prone', e);
+              return;
+            }
+            e.stopPropagation();
+            heldRef.current.prone = !heldRef.current.prone;
+            if (heldRef.current.prone) heldRef.current.crouch = false;
+          }}
+          onPointerMove={handleHudDragMove}
+          onPointerUp={handleHudDragEnd}
+          onPointerCancel={handleHudDragEnd}
+          className={`pointer-events-auto absolute w-12 h-12 sm:w-[54px] sm:h-[54px] rounded-full border flex items-center justify-center active:scale-95 shadow-lg touch-none transition-colors ${
+            hud.prone && !editingHud
+              ? 'bg-[#f5c518] border-white text-black'
+              : 'bg-black/45 backdrop-blur-sm border-white/45 text-white'
+          } ${getEditRingClass('prone')}`}
+        >
+          {editingHud && (
+            <span className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 px-1 py-0.5 rounded bg-[#0f0a1c]/90 border border-white/20 text-[7px] font-mono-tabular uppercase text-[var(--color-neon-cyan)]">
+              {CLASH_HUD_LABELS.prone}
+            </span>
+          )}
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="4.6" cy="11.6" r="1.9" fill="currentColor" stroke="none" />
+            <path d="M6.8 12.4 14.6 12.4" />
+            <path d="M9 12.4 11.6 15 16 15" />
+            <path d="M14.6 12.4 18.6 14.4" />
+            <path d="M14.6 12.4 18 10.2" />
           </svg>
         </button>
 
@@ -2594,7 +2806,7 @@ export function ClashArenaView({
           className={`pointer-events-auto absolute w-11 h-11 sm:w-12 sm:h-12 rounded-full border flex items-center justify-center active:scale-95 shadow-lg touch-none transition-colors ${
             hud.ads && !editingHud
               ? 'bg-[var(--color-sunset-gold)] border-white text-[#160e05]'
-              : 'hud-surface border-white/30 text-[var(--color-sand-cream)]'
+              : 'bg-black/45 backdrop-blur-sm border-white/45 text-white'
           } ${getEditRingClass('ads')}`}
         >
           {editingHud && (
@@ -2602,7 +2814,7 @@ export function ClashArenaView({
               {CLASH_HUD_LABELS.ads}
             </span>
           )}
-          <Crosshair className="w-5 h-5" />
+          <Crosshair className="w-6 h-6" />
         </button>
 
         {/* PUSH */}
@@ -2622,10 +2834,10 @@ export function ClashArenaView({
           onPointerMove={handleHudDragMove}
           onPointerUp={handleHudDragEnd}
           onPointerCancel={handleHudDragEnd}
-          className={`pointer-events-auto absolute w-11 h-11 sm:w-12 sm:h-12 rounded-full border flex flex-col items-center justify-center text-[9px] font-display font-extrabold uppercase leading-none active:scale-95 shadow-lg touch-none transition-colors ${
+          className={`pointer-events-auto absolute w-11 h-11 sm:w-12 sm:h-12 rounded-full border flex flex-col items-center justify-center active:scale-95 shadow-lg touch-none transition-colors ${
             hud.inPushRange && pushReady && !editingHud
               ? 'bg-[#e84a27] border-[#ffd166] text-white'
-              : 'bg-[#2a181f]/90 border-[#ff6b4a]/70 text-[#ffd2be]'
+              : 'bg-black/45 backdrop-blur-sm border-white/45 text-white'
           } ${getEditRingClass('push')}`}
         >
           {editingHud && (
@@ -2633,9 +2845,9 @@ export function ClashArenaView({
               {CLASH_HUD_LABELS.push}
             </span>
           )}
-          <span>PUSH</span>
-          <span className="text-[7px] font-mono-tabular opacity-80 mt-0.5">
-            {pushReady ? `[${formatKeyCode(keybinds.push)}]` : `${hud.pushCooldown.toFixed(0)}s`}
+          <Hand className="w-6 h-6" />
+          <span className="text-[7px] font-mono-tabular opacity-85 leading-none mt-0.5">
+            {pushReady ? formatKeyCode(keybinds.push) : `${hud.pushCooldown.toFixed(0)}s`}
           </span>
         </button>
 
@@ -2656,15 +2868,14 @@ export function ClashArenaView({
           onPointerMove={handleHudDragMove}
           onPointerUp={handleHudDragEnd}
           onPointerCancel={handleHudDragEnd}
-          className={`pointer-events-auto absolute w-11 h-11 sm:w-12 sm:h-12 rounded-full border flex flex-col items-center justify-center gap-0.5 active:scale-95 shadow-lg touch-none transition-colors bg-[#0a2e4a]/90 border-[#7dd3fc]/70 text-[#bae6fd] ${getEditRingClass('ice')}`}
+          className={`pointer-events-auto absolute w-11 h-11 sm:w-12 sm:h-12 rounded-full border flex items-center justify-center active:scale-95 shadow-lg touch-none transition-colors bg-black/45 backdrop-blur-sm border-white/45 text-white ${getEditRingClass('ice')}`}
         >
           {editingHud && (
             <span className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 px-1 py-0.5 rounded bg-[#0f0a1c]/90 border border-white/20 text-[7px] font-mono-tabular uppercase text-[var(--color-neon-cyan)]">
               {CLASH_HUD_LABELS.ice}
             </span>
           )}
-          <Snowflake className="w-4 h-4" />
-          <span className="text-[7px] font-mono-tabular opacity-80">ICE</span>
+          <Snowflake className="w-6 h-6" />
         </button>
 
         {/* ANALOG FIRE + AIM STICK */}
@@ -2678,7 +2889,7 @@ export function ClashArenaView({
           onPointerUp={handleFireEnd}
           onPointerCancel={handleFireEnd}
           onLostPointerCapture={handleFireEnd}
-          className={`pointer-events-auto absolute w-[76px] h-[76px] sm:w-[86px] sm:h-[86px] rounded-full bg-[#1a0f1e]/60 border border-[#f97316]/60 flex items-center justify-center touch-none ${
+          className={`pointer-events-auto absolute w-[76px] h-[76px] sm:w-[86px] sm:h-[86px] rounded-full bg-black/40 backdrop-blur-sm border-2 border-white/55 flex items-center justify-center touch-none ${
             editingHud ? getEditRingClass('fire') : 'cursor-grab active:cursor-grabbing'
           }`}
         >
@@ -2696,10 +2907,13 @@ export function ClashArenaView({
           {/* Movable analog fire knob */}
           <div
             ref={fireKnobRef}
-            className="pointer-events-none w-[58px] h-[58px] sm:w-[66px] sm:h-[66px] rounded-full bg-gradient-to-br from-[#f97316] to-[#dc2626] border-2 border-[#fde68a] text-white font-display text-[11px] sm:text-xs font-black tracking-wider uppercase shadow-[0_0_24px_rgba(239,68,68,0.62)] flex flex-col items-center justify-center transition-transform duration-75 will-change-transform"
+            className="pointer-events-none w-[58px] h-[58px] sm:w-[66px] sm:h-[66px] rounded-full bg-black/50 border-2 border-white/70 text-white shadow-[0_0_20px_rgba(0,0,0,0.5)] flex items-center justify-center transition-transform duration-75 will-change-transform"
           >
-            <Crosshair className="w-5 h-5" />
-            FIRE
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 2.6c1.6 2.8 2.1 5.2 2.1 7.9v5.9H9.9v-5.9c0-2.7.5-5.1 2.1-7.9Z" fill="currentColor" stroke="none" />
+              <path d="M9.4 16.6h5.2v3H9.4z" fill="currentColor" stroke="none" />
+              <path d="M4 8h2.4M4 12.5h2.4M17.6 8H20M17.6 12.5H20" />
+            </svg>
           </div>
         </button>
 

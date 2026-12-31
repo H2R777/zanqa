@@ -5,6 +5,7 @@ export type ClashHudControlId =
   | 'dash'
   | 'jump'
   | 'crouch'
+  | 'prone'
   | 'ads'
   | 'push'
   | 'ice'
@@ -45,6 +46,7 @@ export const CLASH_HUD_CONTROL_IDS: ClashHudControlId[] = [
   'dash',
   'jump',
   'crouch',
+  'prone',
   'ads',
   'push',
   'ice',
@@ -58,6 +60,7 @@ export const CLASH_HUD_LABELS: Record<ClashHudControlId, string> = {
   dash: 'Dash',
   jump: 'Jump',
   crouch: 'Crouch',
+  prone: 'Prone',
   ads: 'ADS',
   push: 'Push',
   ice: 'Ice',
@@ -84,6 +87,7 @@ export function createClashHudPreset(preset: ClashHudPresetId): ClashHudLayoutSt
         dash: { xPct: 26, yPct: 74, scale: 0.96, opacity: 0.92 },
         jump: { xPct: 92, yPct: 60, scale: 1.08, opacity: 0.95 },
         crouch: { xPct: 92, yPct: 82, scale: 1.05, opacity: 0.95 },
+        prone: { xPct: 84, yPct: 90, scale: 1.02, opacity: 0.95 },
         ads: { xPct: 80, yPct: 60, scale: 1.04, opacity: 0.95 },
         push: { xPct: 78, yPct: 82, scale: 1, opacity: 0.94 },
         ice: { xPct: 86, yPct: 70, scale: 1, opacity: 0.96 },
@@ -105,6 +109,7 @@ export function createClashHudPreset(preset: ClashHudPresetId): ClashHudLayoutSt
         dash: { xPct: 13.5, yPct: 55, scale: 1, opacity: 0.94 },
         jump: { xPct: 5.5, yPct: 63, scale: 1, opacity: 0.94 },
         crouch: { xPct: 5.5, yPct: 84, scale: 1, opacity: 0.94 },
+        prone: { xPct: 14, yPct: 90, scale: 1, opacity: 0.94 },
         ads: { xPct: 23.5, yPct: 62, scale: 1, opacity: 0.94 },
         push: { xPct: 26, yPct: 84, scale: 1, opacity: 0.94 },
         ice: { xPct: 16, yPct: 70, scale: 1, opacity: 0.96 },
@@ -126,6 +131,7 @@ export function createClashHudPreset(preset: ClashHudPresetId): ClashHudLayoutSt
       dash: { xPct: 86.5, yPct: 55, scale: 1, opacity: 0.94 },
       jump: { xPct: 94.5, yPct: 63, scale: 1, opacity: 0.94 },
       crouch: { xPct: 94.5, yPct: 84, scale: 1, opacity: 0.94 },
+      prone: { xPct: 84, yPct: 89, scale: 1, opacity: 0.94 },
       ads: { xPct: 76.5, yPct: 62, scale: 1, opacity: 0.94 },
       push: { xPct: 74, yPct: 84, scale: 1, opacity: 0.94 },
         ice: { xPct: 90, yPct: 72, scale: 1, opacity: 0.96 },
