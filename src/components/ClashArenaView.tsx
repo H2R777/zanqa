@@ -349,6 +349,7 @@ export function ClashArenaView({
   const [modPinError, setModPinError] = useState<string | null>(null);
   const modAimbotRef = useRef(false);
   modAimbotRef.current = modUnlocked && aimbotEnabled;
+  const modReleasePointersRef = useRef<(() => void) | null>(null);
   const modEspRef = useRef(false);
   modEspRef.current = modUnlocked && espEnabled;
 
@@ -371,6 +372,9 @@ export function ClashArenaView({
       const now = performance.now();
       if (now - lastCenterTapAt < 550) {
         lastCenterTapAt = 0;
+        // The gesture fingers themselves may be tracked as joystick/camera
+        // pointers — release them so nothing stays stuck when the menu flips.
+        modReleasePointersRef.current?.();
         setModMenuOpen((prev) => !prev);
       } else {
         lastCenterTapAt = now;
@@ -427,6 +431,7 @@ export function ClashArenaView({
     setModUnlocked(false);
     setAimbotEnabled(false);
     setEspEnabled(false);
+    modReleasePointersRef.current?.();
     setModMenuOpen(false);
   };
 
@@ -624,6 +629,57 @@ export function ClashArenaView({
     startY: number;
     originCfg: ClashHudControlConfig;
   } | null>(null);
+
+  // Release every tracked touch pointer (movement stick, camera drag, fire
+  // stick). The four-finger mod gesture starts real touches on the canvas
+  // and the menu panel can mount/unmount over them mid-gesture, so a
+  // pointerup may land on the panel/buttons and never reach the canvas
+  // handlers — without this, the tracked IDs stay set forever and the
+  // analog stick / camera look stay dead after the menu closes.
+  const releaseAllTrackedPointers = useCallback(() => {
+    joyPointerIdRef.current = null;
+    lookPointerIdRef.current = null;
+    firePointerIdRef.current = null;
+    joyVecRef.current = { x: 0, y: 0 };
+    heldRef.current.fire = false;
+    setJoyKnob({ x: 0, y: 0, active: false });
+    setJoyBase((b) => ({ ...b, active: false }));
+    if (fireKnobRef.current) {
+      fireKnobRef.current.style.transform = 'translate(0px, 0px)';
+    }
+  }, []);
+  modReleasePointersRef.current = releaseAllTrackedPointers;
+
+  useEffect(() => {
+    const releaseOne = (pointerId: number) => {
+      if (joyPointerIdRef.current === pointerId) {
+        joyPointerIdRef.current = null;
+        joyVecRef.current = { x: 0, y: 0 };
+        setJoyKnob({ x: 0, y: 0, active: false });
+        setJoyBase((b) => ({ ...b, active: false }));
+      }
+      if (lookPointerIdRef.current === pointerId) {
+        lookPointerIdRef.current = null;
+      }
+      if (firePointerIdRef.current === pointerId) {
+        firePointerIdRef.current = null;
+        heldRef.current.fire = false;
+        if (fireKnobRef.current) {
+          fireKnobRef.current.style.transform = 'translate(0px, 0px)';
+        }
+      }
+    };
+    const onUp = (e: PointerEvent) => releaseOne(e.pointerId);
+    const onBlur = () => releaseAllTrackedPointers();
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onUp, true);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onUp, true);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [releaseAllTrackedPointers]);
 
   useEffect(() => {
     pausedRef.current = paused || editingHud;
@@ -2606,7 +2662,11 @@ export function ClashArenaView({
     if (lookPointerIdRef.current !== null) return;
     lookPointerIdRef.current = e.pointerId;
     lookLastRef.current = { x: e.clientX, y: e.clientY };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture unsupported
+    }
   };
 
   const handleLookMove = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -2783,7 +2843,11 @@ export function ClashArenaView({
     joyPointerIdRef.current = e.pointerId;
     const rect = e.currentTarget.getBoundingClientRect();
     joyOriginRef.current = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture unsupported
+    }
     updateJoy(e.clientX, e.clientY);
   };
   const updateJoy = (cx: number, cy: number) => {
@@ -2871,6 +2935,7 @@ export function ClashArenaView({
           onPointerMove={handleLookMove}
           onPointerUp={handleLookEnd}
           onPointerCancel={handleLookEnd}
+          onLostPointerCapture={handleLookEnd}
         />
         <canvas
           ref={espCanvasRef}
@@ -3909,7 +3974,10 @@ export function ClashArenaView({
                 <button
                   type="button"
                   aria-label="Close mod menu"
-                  onClick={() => setModMenuOpen(false)}
+                  onClick={() => {
+                    releaseAllTrackedPointers();
+                    setModMenuOpen(false);
+                  }}
                   className="w-8 h-8 rounded-lg bg-white/10 border border-white/15 text-white"
                 >
                   ×
