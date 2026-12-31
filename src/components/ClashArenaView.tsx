@@ -72,6 +72,7 @@ import {
   clampDt3D,
   createRemoteInterpolator,
   findPushTarget,
+  shortestAngleDelta,
   stepRemoteInterpolator,
   triggerPushAction,
 } from '../game/physics3d';
@@ -95,6 +96,10 @@ import {
   setRunnerTargetLock,
 } from '../game3d/models';
 import { type BuiltWeaponMesh, buildClashArenaScene, buildWeaponMesh } from '../game3d/arenaModels';
+import { buildVerdantScene, type VerdantSceneHandle } from '../game3d/verdantScene';
+import { createVerdantArenaMap, buildHeightSampler, VERDANT_HALF } from '../game/verdantMap';
+import { createBotAI, stepBotAI, botReactToDamage, type BotAIState } from '../game/botAi';
+import { rayIntersectAABB } from '../shared/clashCovers';
 import {
   CLASH_HUD_LABELS,
   type ClashHudControlConfig,
@@ -135,6 +140,10 @@ interface ClashArenaViewProps {
   mic: MicMonitorState;
   voice: VoiceChatState;
   onExit: () => void;
+  /** 'verdant' loads the Verdant Ridge BR island instead of the plaza. */
+  mapId?: 'plaza' | 'verdant';
+  /** Solo local bot opponents (Verdant Ridge Bot Arena). */
+  botMode?: boolean;
 }
 
 interface RemoteCombatEntry {
@@ -144,6 +153,22 @@ interface RemoteCombatEntry {
   weaponMesh: BuiltWeaponMesh | null;
   weaponId: WeaponId;
   muzzleTimer: number;
+}
+
+interface BotEntry {
+  id: string;
+  name: string;
+  character: CharacterId;
+  state: ClashPlayerState;
+  rig: RunnerRig;
+  label: { sprite: THREE.Sprite; dispose: () => void };
+  weaponMesh: BuiltWeaponMesh | null;
+  weaponId: WeaponId;
+  muzzleTimer: number;
+  ai: BotAIState;
+  deathAt: number;
+  respawnT: number;
+  lastShotElapsed: number;
 }
 
 interface TracerBeam {
@@ -243,6 +268,46 @@ function WeaponSilhouette({ id, className }: { id: WeaponId; className?: string 
 }
 const SPARK_COUNT = 36;
 
+const BOT_DEFS: ReadonlyArray<{ name: string; character: CharacterId; weapon: WeaponId }> = [
+  { name: 'Yassine', character: 'youssef', weapon: 'ak47' },
+  { name: 'Salma', character: 'salma', weapon: 'ump45' },
+  { name: 'Mehdi', character: 'mehdi', weapon: 'mp40' },
+  { name: 'Kenza', character: 'salma', weapon: 'ak47' },
+  { name: 'Omar', character: 'amine', weapon: 'ump45' },
+];
+
+const MOD_PIN_KEY = 'zanqa-mod-pin-v1';
+const MOD_UNLOCK_KEY = 'zanqa-mod-unlocked-v1';
+
+function readModUnlocked(): boolean {
+  try {
+    return window.localStorage.getItem(MOD_UNLOCK_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+async function modPinHash(salt: string, pin: string): Promise<string> {
+  const raw = `${salt}:${pin}`;
+  try {
+    const subtle = globalThis.crypto?.subtle;
+    if (subtle) {
+      const buf = await subtle.digest('SHA-256', new TextEncoder().encode(raw));
+      return Array.from(new Uint8Array(buf))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {
+    // fall through to the lightweight local hash
+  }
+  let h = 0x811c9dc5;
+  for (let i = 0; i < raw.length; i++) {
+    h ^= raw.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `fnv${(h >>> 0).toString(16)}`;
+}
+
 export function ClashArenaView({
   format,
   selectedCharacter,
@@ -252,6 +317,8 @@ export function ClashArenaView({
   mic,
   voice,
   onExit,
+  mapId,
+  botMode,
 }: ClashArenaViewProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -267,6 +334,101 @@ export function ClashArenaView({
   const [aimLevel, setAimLevel] = useState<AimAssistLevel>(() => loadAimAssistLevel());
   const aimLevelRef = useRef(aimLevel);
   aimLevelRef.current = aimLevel;
+
+  // Hidden local mod menu (admin/test tools): double four-finger tap near the
+  // screen centre opens it. The PIN is created on this device the first time
+  // and only its salted hash is stored — never put a real secret (such as a
+  // GitHub token) in client code; anything shipped in the bundle is public.
+  const [modMenuOpen, setModMenuOpen] = useState(false);
+  const [modUnlocked, setModUnlocked] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? readModUnlocked() : false,
+  );
+  const [aimbotEnabled, setAimbotEnabled] = useState(false);
+  const [espEnabled, setEspEnabled] = useState(false);
+  const [modPinInput, setModPinInput] = useState('');
+  const [modPinError, setModPinError] = useState<string | null>(null);
+  const modAimbotRef = useRef(false);
+  modAimbotRef.current = modUnlocked && aimbotEnabled;
+  const modEspRef = useRef(false);
+  modEspRef.current = modUnlocked && espEnabled;
+
+  useEffect(() => {
+    const pointers = new Map<number, { x: number; y: number }>();
+    let lastCenterTapAt = 0;
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse') return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size < 4) return;
+      const pts = [...pointers.values()];
+      const cx = pts.reduce((sum, p) => sum + p.x, 0) / pts.length;
+      const cy = pts.reduce((sum, p) => sum + p.y, 0) / pts.length;
+      const inCenter =
+        cx > window.innerWidth * 0.32 &&
+        cx < window.innerWidth * 0.68 &&
+        cy > window.innerHeight * 0.32 &&
+        cy < window.innerHeight * 0.68;
+      if (!inCenter) return;
+      const now = performance.now();
+      if (now - lastCenterTapAt < 550) {
+        lastCenterTapAt = 0;
+        setModMenuOpen(true);
+      } else {
+        lastCenterTapAt = now;
+      }
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      pointers.delete(e.pointerId);
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('pointerup', onPointerUp, true);
+    window.addEventListener('pointercancel', onPointerUp, true);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('pointerup', onPointerUp, true);
+      window.removeEventListener('pointercancel', onPointerUp, true);
+    };
+  }, []);
+
+  const submitModPin = async () => {
+    const pin = modPinInput.trim();
+    if (pin.length < 4) {
+      setModPinError('دير PIN بـ 4 أرقام/حروف على الأقل');
+      return;
+    }
+    try {
+      const storedRaw = window.localStorage.getItem(MOD_PIN_KEY);
+      if (!storedRaw) {
+        const salt = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        const hash = await modPinHash(salt, pin);
+        window.localStorage.setItem(MOD_PIN_KEY, JSON.stringify({ salt, hash }));
+      } else {
+        const stored = JSON.parse(storedRaw) as { salt: string; hash: string };
+        const hash = await modPinHash(stored.salt, pin);
+        if (hash !== stored.hash) {
+          setModPinError('PIN غلط');
+          return;
+        }
+      }
+      window.localStorage.setItem(MOD_UNLOCK_KEY, '1');
+      setModUnlocked(true);
+      setModPinInput('');
+      setModPinError(null);
+    } catch {
+      setModPinError('تعذر الحفظ في هذا الجهاز');
+    }
+  };
+
+  const lockModMenu = () => {
+    try {
+      window.localStorage.removeItem(MOD_UNLOCK_KEY);
+    } catch {
+      // storage unavailable: just close locally
+    }
+    setModUnlocked(false);
+    setAimbotEnabled(false);
+    setEspEnabled(false);
+    setModMenuOpen(false);
+  };
 
   // Persist PC setup to the account (cloud) whenever it changes; held until
   // the initial cloud load for this account finished (settingsSync gating).
@@ -297,14 +459,15 @@ export function ClashArenaView({
   const [joyKnob, setJoyKnob] = useState({ x: 0, y: 0, active: false });
   const [joyBase, setJoyBase] = useState<{ x: number; y: number; active: boolean }>({ x: 0, y: 0, active: false });
 
+  const isVerdant = (mapId ?? 'plaza') === 'verdant';
   const mapRef = useRef<ClashArenaMap | null>(null);
-  if (!mapRef.current) mapRef.current = createClashArenaMap();
+  if (!mapRef.current) mapRef.current = isVerdant ? createVerdantArenaMap() : createClashArenaMap();
 
   const effectiveFormat: ShootFormat = squad.roomCode ? squad.roomShootFormat : format;
   const formatMeta = getShootFormatMeta(effectiveFormat);
 
   const initialTeam = assignBalancedTeam(effectiveFormat, []);
-  const initialSpawn = pickRespawnPoint(mapRef.current, initialTeam, [], 0);
+  const initialSpawn = pickRespawnPoint(mapRef.current, initialTeam, [], isVerdant ? 4 : 0);
 
   const playerRef = useRef<ClashPlayerState | null>(null);
   if (!playerRef.current) {
@@ -380,6 +543,8 @@ export function ClashArenaView({
   const waitingRoundResetRef = useRef(false);
   const [roundBanner, setRoundBanner] = useState<string | null>(null);
   const remoteInterpRef = useRef<Map<string, RemotePlayerInterpolator>>(new Map());
+  const botsRef = useRef<Map<string, BotEntry>>(new Map());
+  const verdantReadyRef = useRef(false);
   const lastAppliedPktRef = useRef<Map<string, unknown>>(new Map());
   const prevSyncStateRef = useRef({
     crouching: false,
@@ -403,6 +568,7 @@ export function ClashArenaView({
   const remoteDeathAtRef = useRef(new Map<string, number>());
   const remoteLastShotRef = useRef(new Map<string, number>());
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
+  const espCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const camSmoothRef = useRef<THREE.Vector3 | null>(null);
   const assistLockIdRef = useRef<string | null>(null);
   const assistRiseRef = useRef(0);
@@ -524,6 +690,11 @@ export function ClashArenaView({
     for (const pkt of squadRef.current.remoteStatesRef.current.values()) {
       if (p.team === 'ffa' || pkt.team !== p.team) {
         enemies.push({ x: pkt.x, z: pkt.z, alive: pkt.alive });
+      }
+    }
+    if (botMode) {
+      for (const bot of botsRef.current.values()) {
+        enemies.push({ x: bot.state.x, z: bot.state.z, alive: bot.state.alive });
       }
     }
     const sp = pickRespawnPoint(map, p.team, enemies, p.deaths + p.kills);
@@ -861,13 +1032,13 @@ export function ClashArenaView({
         if (om) { scn.remove(om); iceMeshesRef.current.delete(oldest.id); }
       }
     };
-    scene.fog = new THREE.FogExp2(0x523146, 0.0082);
+    scene.fog = new THREE.FogExp2(isVerdant ? 0x9fc3d9 : 0x523146, isVerdant ? 0.00055 : 0.0082);
 
     const camera = new THREE.PerspectiveCamera(
       62,
       (mount.clientWidth || window.innerWidth) / Math.max(1, mount.clientHeight || window.innerHeight),
-      0.2,
-      280
+      isVerdant ? 0.5 : 0.2,
+      isVerdant ? 6000 : 280
     );
 
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -876,7 +1047,10 @@ export function ClashArenaView({
     scene.environmentIntensity = 0.65;
 
     const sunDir = new THREE.Vector3(-0.62, 0.44, -0.5).normalize();
-    const skyDome = createSkyDome(['#0f1635', '#4a2450', '#c95c3f', '#fbbf24'], sunDir);
+    const skyStops: [string, string, string, string] = isVerdant
+      ? ['#2b6cb0', '#79a6d8', '#cfe3ee', '#f2e3b3']
+      : ['#0f1635', '#4a2450', '#c95c3f', '#fbbf24'];
+    const skyDome = createSkyDome(skyStops, sunDir);
     scene.add(skyDome.mesh);
 
     const hemi = new THREE.HemisphereLight(0xffe0b5, 0x362852, 1.05);
@@ -904,11 +1078,16 @@ export function ClashArenaView({
       sun.shadow.bias = -0.0006;
     }
     scene.add(sun);
+    scene.add(sun.target);
 
     // Cool twilight sky rim light so characters & vehicles pop crisply off warm stone
     const rim = new THREE.DirectionalLight(0x7dd3fc, 0.65);
     rim.position.set(28, 22, 30);
     scene.add(rim);
+
+    // Mod-menu ESP overlay temps (2D canvas lines drawn in the animate loop).
+    const espV1 = new THREE.Vector3();
+    const espV2 = new THREE.Vector3();
 
     const textures = createGameTextures(
       renderer.capabilities.getMaxAnisotropy(),
@@ -916,8 +1095,27 @@ export function ClashArenaView({
       profile.normalMaps
     );
 
-    const arenaScene = buildClashArenaScene(map, textures);
-    scene.add(arenaScene.group);
+    const arenaScene = isVerdant ? null : buildClashArenaScene(map, textures);
+    if (arenaScene) scene.add(arenaScene.group);
+    let verdantSceneHandle: VerdantSceneHandle | null = null;
+    if (isVerdant) {
+      buildVerdantScene()
+        .then((handle) => {
+          if (disposed) {
+            handle.dispose();
+            return;
+          }
+          verdantSceneHandle = handle;
+          scene.add(handle.group);
+          if (handle.terrainPositions && handle.terrainIndices) {
+            map.groundY = buildHeightSampler(handle.terrainPositions, handle.terrainIndices, VERDANT_HALF);
+          }
+          verdantReadyRef.current = true;
+        })
+        .catch((err) => {
+          console.error('Verdant Ridge map failed to load', err);
+        });
+    }
 
     // Optional external FBX/GLB characters (character-male/female.glb) —
     // loaded once per session (the lobby usually warms the cache first);
@@ -950,8 +1148,64 @@ export function ClashArenaView({
     // Remote players map
     const remoteRigs = new Map<string, RemoteCombatEntry>();
 
+    // Bot Arena: local AI opponents (Verdant Ridge). Rigs/weapons mirror the
+    // remote-player pattern; simulation lives in the animate loop below.
+    // Bot spawn picker: rank spawns farthest from the local player and let
+    // the seed choose inside that shortlist, so the 5 bots never stack on a
+    // single "safest" POI (pickRespawnPoint alone ignores the seed when an
+    // enemy is present).
+    const pickBotSpawn = (seed: number) => {
+      const pl = playerRef.current;
+      const spawns = map.spawns;
+      if (!pl || spawns.length === 0) return pickRespawnPoint(map, 'ffa', [], seed);
+      const ranked = [...spawns].sort((a, b) => {
+        const db = Math.hypot(b.x - pl.x, b.z - pl.z);
+        const da = Math.hypot(a.x - pl.x, a.z - pl.z);
+        return db - da;
+      });
+      const shortlist = ranked.slice(0, Math.min(5, ranked.length));
+      return shortlist[Math.abs(seed) % shortlist.length];
+    };
+
+    if (botMode) {
+      BOT_DEFS.forEach((def, i) => {
+        const sp = pickBotSpawn(i);
+        const st = createClashPlayer(sp, 'ffa', def.weapon);
+        const rig = makeRig(def.character, false);
+        const label = buildRunnerNameLabel(def.name, '#f43f5e');
+        label.sprite.visible = false; // DOM nameplate (name + HP) replaces the 3D sprite
+        const wm = buildWeaponMesh(def.weapon);
+        rig.weaponPivot.add(wm.group);
+        rig.hasWeapon = true;
+        scene.add(rig.group);
+        const id = `bot:${def.name.toLowerCase()}`;
+        botsRef.current.set(id, {
+          id,
+          name: def.name,
+          character: def.character,
+          state: st,
+          rig,
+          label,
+          weaponMesh: wm,
+          weaponId: def.weapon,
+          muzzleTimer: 0,
+          ai: createBotAI(1234 + i * 7919),
+          deathAt: -1,
+          respawnT: 0,
+          lastShotElapsed: -99,
+        });
+      });
+    }
+
     // Rotating FF-style minimap: player centered facing up, mates in cyan,
     // enemies revealed when they fire (or when very close).
+    const verdantMinimapImg: HTMLImageElement | null = isVerdant
+      ? (() => {
+          const i = new Image();
+          i.src = '/assets/maps/verdant-minimap.jpg';
+          return i;
+        })()
+      : null;
     const drawMinimap = (nowSec: number) => {
       const cv = minimapRef.current;
       const pl = playerRef.current;
@@ -964,6 +1218,39 @@ export function ClashArenaView({
       ctx.clearRect(0, 0, W, H);
       ctx.fillStyle = 'rgba(10, 18, 32, 0.9)';
       ctx.fillRect(0, 0, W, H);
+      if (isVerdant) {
+        // Static north-up tactical map (generator mapping: u=(x+1024)/2048, v=(z+1024)/2048).
+        if (verdantMinimapImg && verdantMinimapImg.complete && verdantMinimapImg.naturalWidth > 0) {
+          ctx.drawImage(verdantMinimapImg, 0, 0, W, H);
+          const mmX = (wx: number) => ((wx + VERDANT_HALF) / (VERDANT_HALF * 2)) * W;
+          const mmY = (wz: number) => ((wz + VERDANT_HALF) / (VERDANT_HALF * 2)) * H;
+          if (botMode) {
+            for (const bot of botsRef.current.values()) {
+              const st = bot.state;
+              if (!st.alive) continue;
+              const bd = Math.hypot(st.x - pl.x, st.z - pl.z);
+              if (bd < 60 || nowSec - bot.lastShotElapsed < 2.5) {
+                ctx.fillStyle = '#f43f5e';
+                ctx.beginPath();
+                ctx.arc(mmX(st.x), mmY(st.z), 2.5, 0, Math.PI * 2);
+                ctx.fill();
+              }
+            }
+          }
+          ctx.save();
+          ctx.translate(mmX(pl.x), mmY(pl.z));
+          ctx.rotate(-camYawRef.current);
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.moveTo(0, 6);
+          ctx.lineTo(-4, -5);
+          ctx.lineTo(4, -5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+        return;
+      }
       const R = 46;
       const scale = W / 2 / R;
       const fx = Math.sin(camYawRef.current);
@@ -1112,6 +1399,59 @@ export function ClashArenaView({
         const py = ((1 - _plateV.y) / 2) * shellH;
         rec.root.style.transform = `translate(-50%, -100%) translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
       }
+      if (botMode) {
+        for (const bot of botsRef.current.values()) {
+          const st = bot.state;
+          seen.add(bot.id);
+          let rec = plateEls.get(bot.id);
+          if (!rec) {
+            const root = document.createElement('div');
+            root.className = 'absolute left-0 top-0 flex-col items-center gap-[2px] pointer-events-none will-change-transform';
+            root.style.display = 'none';
+            const nameEl = document.createElement('span');
+            nameEl.className = 'text-[10px] font-bold leading-tight text-white whitespace-nowrap drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]';
+            const barWrap = document.createElement('div');
+            barWrap.className = 'w-14 h-[6px] rounded-full bg-black/55 border border-white/30 overflow-hidden';
+            const barEl = document.createElement('div');
+            barEl.className = 'h-full transition-[width] duration-150';
+            barWrap.appendChild(barEl);
+            root.appendChild(nameEl);
+            root.appendChild(barWrap);
+            wrapEl.appendChild(root);
+            rec = { root, nameEl, barEl, lastName: '', lastHp: -1, lastColor: '' };
+            plateEls.set(bot.id, rec);
+          }
+          if (bot.name !== rec.lastName) {
+            rec.nameEl.textContent = bot.name.slice(0, 16);
+            rec.lastName = bot.name;
+          }
+          const hpInt = Math.round(Math.max(0, Math.min(CLASH_PLAYER_MAX_HP, st.hp)));
+          if (hpInt !== rec.lastHp) {
+            rec.barEl.style.width = `${(st.hp / CLASH_PLAYER_MAX_HP) * 100}%`;
+            rec.lastHp = hpInt;
+          }
+          if (rec.lastColor !== '#f43f5e') {
+            rec.barEl.style.backgroundColor = '#f43f5e';
+            rec.lastColor = '#f43f5e';
+          }
+          const dx = st.x - pl.x;
+          const dz = st.z - pl.z;
+          if (!st.alive || dx * dx + dz * dz > 3600) {
+            rec.root.style.display = 'none';
+            continue;
+          }
+          _plateV.set(st.x, st.y + (st.prone ? 1.15 : st.crouching ? 1.5 : 2.12), st.z).project(camera);
+          if (_plateV.z > 1 || _plateV.z < -1 || _plateV.x < -1.08 || _plateV.x > 1.08 || _plateV.y < -1.08 || _plateV.y > 1.08) {
+            rec.root.style.display = 'none';
+            continue;
+          }
+          rec.root.style.display = 'flex';
+          const px = ((_plateV.x + 1) / 2) * shellW;
+          const py = ((1 - _plateV.y) / 2) * shellH;
+          rec.root.style.transform = `translate(-50%, -100%) translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
+        }
+      }
+
       for (const [id, rec] of plateEls) {
         if (!seen.has(id)) {
           rec.root.remove();
@@ -1195,6 +1535,133 @@ export function ClashArenaView({
     let lastTs = performance.now();
     let elapsed = 0;
 
+    // Bot Arena helpers: LOS oracle (covers + terrain), local damage/death for
+    // bots, bot rig animation + respawn. All resolution is local (solo mode).
+    const botHasLOS = (x1: number, y1: number, z1: number, x2: number, y2: number, z2: number) => {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const dz = z2 - z1;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist < 0.001) return true;
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const uz = dz / dist;
+      for (const c of map.covers) {
+        if (rayIntersectAABB(x1, y1, z1, ux, uy, uz, c, dist)) return false;
+      }
+      if (map.groundY) {
+        const steps = Math.max(4, Math.floor(dist / 3));
+        for (let i = 2; i < steps; i++) {
+          const t = (dist * i) / steps;
+          if (y1 + uy * t < map.groundY(x1 + ux * t, z1 + uz * t) + 0.15) return false;
+        }
+      }
+      return true;
+    };
+
+    const damageBot = (bot: BotEntry, shot: ReturnType<typeof resolveClashShot>) => {
+      const st = bot.state;
+      if (!st.alive) return;
+      st.hp = Math.max(0, st.hp - shot.damage);
+      st.hitFlashTimer = 0.18;
+      st.damageFlashTimer = 0.18;
+      hitMarkerRef.current = { kind: shot.headshot ? 'head' : 'body', timer: 0.2 };
+      zanqaAudio.hitMarker(shot.headshot);
+      const popId = `bot-${bot.id}-${elapsed}`;
+      setDamagePopup({ id: popId, amount: shot.damage, headshot: shot.headshot });
+      setTimeout(() => {
+        setDamagePopup((cur) => (cur?.id === popId ? null : cur));
+      }, 700);
+      const plNow = playerRef.current;
+      if (plNow) botReactToDamage(bot.ai, plNow.x, plNow.z);
+      if (st.hp <= 0) {
+        st.alive = false;
+        st.deaths += 1;
+        bot.deathAt = elapsed;
+        bot.respawnT = 3;
+        if (plNow) plNow.kills += 1;
+        zanqaAudio.killSound();
+        setKillFeed((prev) =>
+          [
+            {
+              id: `bot-kill-${bot.id}-${elapsed}`,
+              attacker: 'You',
+              target: bot.name,
+              weapon: getWeaponById(st.weapon).shortName,
+              headshot: shot.headshot,
+            },
+            ...prev,
+          ].slice(0, 3),
+        );
+      }
+    };
+
+    const respawnBot = (bot: BotEntry, seed: number) => {
+      const sp = pickBotSpawn(seed);
+      bot.state = createClashPlayer(sp, 'ffa', bot.weaponId);
+      bot.ai = createBotAI(9871 + seed * 131);
+      bot.deathAt = -1;
+      bot.respawnT = 0;
+      bot.muzzleTimer = 0;
+      bot.rig.group.visible = true;
+    };
+
+    const updateBotRig = (bot: BotEntry, nowSec: number, dtSec: number) => {
+      const st = bot.state;
+      const showCorpse = !st.alive && bot.deathAt >= 0 && nowSec - bot.deathAt < 1.2;
+      bot.rig.group.visible = st.alive || showCorpse;
+      if (!bot.rig.group.visible) return;
+      bot.rig.group.position.set(st.x, st.y, st.z);
+      animateRunnerRig(
+        bot.rig,
+        {
+          vx: st.vx,
+          vy: st.vy,
+          vz: st.vz,
+          onGround: st.onGround,
+          facing: Math.sin(st.yaw) >= 0 ? 1 : -1,
+          yaw: st.yaw,
+          animState: !st.alive ? 'knockdown' : st.shootAnimTimer > 0 ? 'shoot' : st.prone ? 'prone' : st.crouching ? 'crouch' : st.animState,
+          prone: st.prone,
+          shootTimer: st.shootAnimTimer,
+          ads: st.ads,
+          pushTimer: st.pushTimer,
+          knockdownTimer: st.knockdownTimer,
+          getupTimer: st.getupTimer,
+          runCycle: st.runCycle,
+          wallSlideSide: 0,
+          vaultTimer: 0,
+          dashTimer: 0,
+          rollTimer: 0,
+          scaleX: st.scaleX,
+          scaleY: st.scaleY,
+          speakingLevel: 0,
+          time: nowSec,
+        },
+        dtSec,
+      );
+    };
+
+    const collectModEnemies = () => {
+      const pl = playerRef.current;
+      if (!pl) return [];
+      const list: Array<{ id: string; x: number; y: number; z: number; headY: number }> = [];
+      for (const [rid, rState] of remoteInterpRef.current.entries()) {
+        const pkt = squadRef.current.remoteStatesRef.current.get(rid);
+        if (pkt?.alive === false) continue;
+        if (pl.team !== 'ffa' && pkt?.team && pkt.team === pl.team) continue;
+        const h = pkt?.prone ? 0.75 : pkt?.crouching ? 1.25 : 1.72;
+        list.push({ id: rid, x: rState.x, y: rState.y, z: rState.z, headY: rState.y + h });
+      }
+      for (const bot of botsRef.current.values()) {
+        if (!bot.state.alive) continue;
+        const st = bot.state;
+        const h = st.prone ? 0.75 : st.crouching ? 1.25 : 1.72;
+        list.push({ id: bot.id, x: st.x, y: st.y, z: st.z, headY: st.y + h });
+      }
+      return list;
+    };
+
     const animate = () => {
       if (disposed) return;
       if (contextLost) {
@@ -1206,6 +1673,7 @@ export function ClashArenaView({
       lastTs = now;
       const dt = clampDt3D(rawDt);
       elapsed += dt;
+      const simDt = isVerdant && !verdantReadyRef.current ? 0 : dt;
 
       const p = playerRef.current;
       const arenaMap = mapRef.current;
@@ -1213,6 +1681,28 @@ export function ClashArenaView({
 
       const sq = squadRef.current;
       const matchOver = Boolean(sq.arenaScoreboard?.matchOver);
+
+      // Mod menu: aimbot head-lock snaps the camera onto the nearest enemy head.
+      if (modAimbotRef.current && p.alive && !pausedRef.current && !matchOver) {
+        const eye = getEyePosition(p);
+        let best: ReturnType<typeof collectModEnemies>[number] | null = null;
+        let bestDist = 180;
+        for (const e of collectModEnemies()) {
+          const d = Math.hypot(e.x - p.x, e.z - p.z);
+          if (d < bestDist) {
+            bestDist = d;
+            best = e;
+          }
+        }
+        if (best) {
+          const dx = best.x - eye.x;
+          const dz = best.z - eye.z;
+          const horiz = Math.max(0.001, Math.hypot(dx, dz));
+          const targetYaw = Math.atan2(dx, dz);
+          camYawRef.current += shortestAngleDelta(camYawRef.current, targetYaw);
+          camPitchRef.current = Math.max(-0.55, Math.min(0.65, Math.atan2(-(best.headY - eye.y), horiz)));
+        }
+      }
 
       if (!pausedRef.current && !matchOver) {
         // Compute movement input from keyboard + mobile virtual joystick
@@ -1247,7 +1737,7 @@ export function ClashArenaView({
         edgesRef.current.dashPressed = false;
         edgesRef.current.sprintToggle = false;
 
-        const stepRes = stepClashPlayer(p, input, arenaMap, dt, iceWallsRef.current);
+        const stepRes = stepClashPlayer(p, input, arenaMap, simDt, iceWallsRef.current);
         if (stepRes.jumped) zanqaAudio.jump(false);
         if (stepRes.dashed) zanqaAudio.dash();
 
@@ -1361,6 +1851,21 @@ export function ClashArenaView({
               team: pkt?.team,
             });
           }
+          if (botMode) {
+            for (const bot of botsRef.current.values()) {
+              if (!bot.state.alive) continue;
+              targets.push({
+                id: bot.id,
+                x: bot.state.x,
+                y: bot.state.y,
+                z: bot.state.z,
+                alive: true,
+                crouching: bot.state.crouching,
+                prone: bot.state.prone,
+                team: 'ffa',
+              });
+            }
+          }
 
           // Free-Fire-style aim assist: bend the shot toward the chest of the
           // enemy nearest the crosshair (gentle, within a small cone).
@@ -1413,6 +1918,12 @@ export function ClashArenaView({
               assistRiseRef.current = Math.min(1, assistRiseRef.current + wDef.fireIntervalSec / 0.45);
               camPitchRef.current += (assistAdj.pitch - camPitchRef.current) * 0.3;
             }
+          }
+
+          // Bot Arena: resolve damage locally (no host validation in solo bot mode)
+          if (botMode && shot.hitPlayerId && shot.hitPlayerId.startsWith('bot:')) {
+            const botHit = botsRef.current.get(shot.hitPlayerId);
+            if (botHit) damageBot(botHit, shot);
           }
 
           // Spawn visual tracer from gun muzzle world position to exact impact point
@@ -1680,10 +2191,115 @@ export function ClashArenaView({
         (sp.mesh.material as THREE.MeshBasicMaterial).opacity = sp.life / sp.maxLife;
       }
 
+      // Bot Arena: step AI opponents, resolve their shots, animate their rigs.
+      if (botMode && simDt > 0) {
+        for (const bot of botsRef.current.values()) {
+          const st = bot.state;
+          if (!st.alive) {
+            bot.respawnT -= simDt;
+            if (bot.respawnT <= 0) respawnBot(bot, Math.floor(elapsed) + st.deaths * 7 + 1);
+            updateBotRig(bot, elapsed, simDt);
+            continue;
+          }
+          const input = stepBotAI(bot.ai, st, {
+            px: p.x,
+            py: p.y,
+            pz: p.z,
+            pAlive: p.alive,
+            pCrouching: p.crouching,
+            pProne: p.prone,
+            groundY: (x, z) => arenaMap.groundY?.(x, z) ?? 0,
+            waterY: (x, z) => arenaMap.waterY?.(x, z) ?? 0,
+            hasLOS: (a, b, c, d, e, f) => botHasLOS(a, b, c, d, e, f),
+            halfW: arenaMap.halfW,
+            halfD: arenaMap.halfD,
+            dt: simDt,
+          });
+          stepClashPlayer(st, input, arenaMap, simDt, []);
+          if (input.wantFire && st.fireCooldown <= 0 && p.alive) {
+            const wDef = getWeaponById(st.weapon);
+            st.fireCooldown = wDef.fireIntervalSec;
+            st.shootAnimTimer = 0.14;
+            st.shotsFired += 1;
+            bot.muzzleTimer = 0.06;
+            bot.lastShotElapsed = elapsed;
+            const shot = resolveClashShot(
+              st,
+              arenaMap,
+              [
+                {
+                  id: '__local__',
+                  x: p.x,
+                  y: p.y,
+                  z: p.z,
+                  alive: p.alive,
+                  crouching: p.crouching,
+                  prone: p.prone,
+                  team: p.team,
+                },
+              ],
+              input.camYaw,
+              input.camPitch,
+              0,
+              [],
+            );
+            bot.rig.group.updateMatrixWorld(true);
+            const mw = new THREE.Vector3()
+              .copy(bot.weaponMesh!.muzzleLocal)
+              .applyMatrix4(bot.weaponMesh!.group.matrixWorld);
+            spawnTracer(mw.x, mw.y, mw.z, shot.hitX, shot.hitY, shot.hitZ, wDef.tracerColor);
+            spawnSparks(shot.hitX, shot.hitY, shot.hitZ, shot.hitPlayerId ? 0xf43f5e : 0xfde68a, shot.hitPlayerId ? 8 : 5);
+            if (Math.hypot(shot.originX - p.x, shot.originZ - p.z) < 60) zanqaAudio.gunshot(st.weapon);
+            bot.ai.burstLeft -= 1;
+            if (bot.ai.burstLeft <= 0) {
+              bot.ai.burstLeft = 0;
+              bot.ai.burstGapT = 0.9 + Math.random() * 1.3;
+            }
+            if (shot.hitPlayerId) {
+              p.hp = Math.max(0, p.hp - shot.damage);
+              p.damageFlashTimer = 0.26;
+              zanqaAudio.hurt();
+              if (p.hp <= 0 && p.alive) {
+                p.alive = false;
+                p.deaths += 1;
+                heldRef.current.fire = false;
+                heldRef.current.ads = false;
+                spectateTargetIdRef.current = bot.id;
+                killedByRef.current = { name: bot.name, weapon: wDef.shortName };
+                waitingRoundResetRef.current = false;
+                p.respawnTimer = CLASH_RESPAWN_DELAY_SEC;
+                zanqaAudio.knockdown();
+                zanqaAudio.killSound();
+                setKillFeed((prev) =>
+                  [
+                    {
+                      id: `bot-killp-${bot.id}-${elapsed}`,
+                      attacker: bot.name,
+                      target: 'You',
+                      weapon: wDef.shortName,
+                      headshot: shot.headshot,
+                    },
+                    ...prev,
+                  ].slice(0, 3),
+                );
+              }
+            }
+          }
+          if (bot.muzzleTimer > 0) bot.muzzleTimer -= simDt;
+          updateBotRig(bot, elapsed, simDt);
+        }
+      }
+
       // Hitmarker decay
       if (hitMarkerRef.current) {
         hitMarkerRef.current.timer -= dt;
         if (hitMarkerRef.current.timer <= 0) hitMarkerRef.current = null;
+      }
+
+      if (isVerdant) {
+        sun.target.position.set(p.x, p.y, p.z);
+        sun.position.set(p.x + sunDir.x * 55, p.y + sunDir.y * 55, p.z + sunDir.z * 55);
+        sun.target.updateMatrixWorld();
       }
 
       // Smooth camera: player over-the-shoulder when alive, KILLER/TEAMMATE SPECTATE CAM when dead!
@@ -1712,6 +2328,20 @@ export function ClashArenaView({
             hp: pkt?.hp ?? CLASH_PLAYER_MAX_HP,
           };
         });
+        if (botMode) {
+          for (const bot of botsRef.current.values()) {
+            candidates.push({
+              id: bot.id,
+              team: 'ffa' as TeamId,
+              alive: bot.state.alive,
+              x: bot.state.x,
+              y: bot.state.y,
+              z: bot.state.z,
+              name: bot.name,
+              hp: bot.state.hp,
+            });
+          }
+        }
         const aliveCandidates = candidates.filter((c) => c.alive);
         aliveSpectateCount = aliveCandidates.length;
         teammatesAliveCount =
@@ -1759,6 +2389,53 @@ export function ClashArenaView({
       }
       camera.position.copy(camPos);
       camera.lookAt(desiredCam.lx, desiredCam.ly, desiredCam.lz);
+      if (isVerdant) skyDome.mesh.position.copy(camera.position);
+
+      // Mod menu: ESP lines (2D overlay) from bottom-centre to every live
+      // enemy's head, through walls and clamped to the screen edge.
+      const espCanvas = espCanvasRef.current;
+      if (espCanvas) {
+        const ectx = espCanvas.getContext('2d');
+        if (ectx) {
+          const cw = espCanvas.clientWidth || window.innerWidth;
+          const ch = espCanvas.clientHeight || window.innerHeight;
+          if (espCanvas.width !== cw || espCanvas.height !== ch) {
+            espCanvas.width = cw;
+            espCanvas.height = ch;
+          }
+          ectx.clearRect(0, 0, cw, ch);
+          if (modEspRef.current && p.alive) {
+            camera.updateMatrixWorld();
+            ectx.lineWidth = 2;
+            ectx.strokeStyle = 'rgba(255,45,85,0.95)';
+            ectx.fillStyle = 'rgba(255,45,85,0.95)';
+            for (const e of collectModEnemies()) {
+              espV1.set(e.x, e.headY, e.z);
+              espV2.copy(espV1).applyMatrix4(camera.matrixWorldInverse);
+              let sx: number;
+              let sy: number;
+              if (espV2.z > -0.5) {
+                const ang = Math.atan2(-espV2.y, -espV2.x);
+                sx = cw / 2 + Math.cos(ang) * cw * 0.55;
+                sy = ch / 2 - Math.sin(ang) * ch * 0.55;
+              } else {
+                espV1.project(camera);
+                sx = (espV1.x * 0.5 + 0.5) * cw;
+                sy = (-espV1.y * 0.5 + 0.5) * ch;
+              }
+              sx = Math.max(6, Math.min(cw - 6, sx));
+              sy = Math.max(6, Math.min(ch - 6, sy));
+              ectx.beginPath();
+              ectx.moveTo(cw / 2, ch);
+              ectx.lineTo(sx, sy);
+              ectx.stroke();
+              ectx.beginPath();
+              ectx.arc(sx, sy, 3, 0, Math.PI * 2);
+              ectx.fill();
+            }
+          }
+        }
+      }
 
       updateNameplates();
       drawMinimap(elapsed);
@@ -1777,6 +2454,9 @@ export function ClashArenaView({
                 ? 'Victory!'
                 : 'Defeat';
         }
+        const botAliveCount = botMode
+          ? [...botsRef.current.values()].reduce((n, b) => n + (b.state.alive ? 1 : 0), 0)
+          : 0;
         setHud({
           hp: p.hp,
           maxHp: p.maxHp,
@@ -1801,7 +2481,7 @@ export function ClashArenaView({
           prone: p.prone,
           pushCooldown: p.pushCooldown,
           inPushRange: Boolean(pushMatch),
-          remoteCount: liveRemoteIds.size,
+          remoteCount: liveRemoteIds.size + botAliveCount,
           teamAScore: sb?.teamAScore ?? 0,
           teamBScore: sb?.teamBScore ?? 0,
           targetKills: sb?.targetKills ?? getShootFormatMeta(effectiveFormat).targetKills,
@@ -1847,9 +2527,16 @@ export function ClashArenaView({
         entry.label.dispose();
         entry.rig.dispose();
       }
+      for (const bot of botsRef.current.values()) {
+        bot.weaponMesh?.dispose();
+        bot.label.dispose();
+        bot.rig.dispose();
+      }
+      botsRef.current.clear();
       localWeapon?.dispose();
       localRig.dispose();
-      arenaScene.dispose();
+      arenaScene?.dispose();
+      verdantSceneHandle?.dispose();
       skyDome.dispose();
       textures.dispose();
       envTarget.dispose();
@@ -2185,6 +2872,11 @@ export function ClashArenaView({
           onPointerUp={handleLookEnd}
           onPointerCancel={handleLookEnd}
         />
+        <canvas
+          ref={espCanvasRef}
+          className="pointer-events-none absolute inset-0 h-full w-full"
+          style={{ zIndex: 25 }}
+        />
 
         {/* DOM nameplates above remote players (name + HP), projected each frame */}
         <div
@@ -2325,12 +3017,14 @@ export function ClashArenaView({
               )}
             </div>
 
-            {hud.remoteCount === 0 && (
+            {(hud.remoteCount === 0 || botMode) && (
               <div className="hud-surface rounded-lg px-2.5 py-1 border border-[var(--color-neon-cyan)]/30 text-[10px] font-mono-tabular text-[var(--color-neon-cyan)] inline-flex items-center gap-1.5">
                 <Users className="w-3 h-3" />
-                {squad.roomCode
-                  ? `Waiting (${hud.remoteCount + 1}/${maxPlayers}) · ${squad.roomCode}`
-                  : 'Practice Arena · Shoot cover!'}
+                {botMode
+                  ? 'Verdant Ridge · Bot Arena'
+                  : squad.roomCode
+                    ? `Waiting (${hud.remoteCount + 1}/${maxPlayers}) · ${squad.roomCode}`
+                    : 'Practice Arena · Shoot cover!'}
               </div>
             )}
           </div>
@@ -3196,6 +3890,96 @@ export function ClashArenaView({
                   Home
                 </button>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* Hidden local mod menu (double four-finger tap near centre) */}
+        {modMenuOpen && (
+          <div
+            data-testid="mod-menu-overlay"
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4"
+            onClick={() => setModMenuOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-xs rounded-2xl bg-[#120d21]/95 border border-fuchsia-400/40 p-4 shadow-2xl"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-xl font-black tracking-wide text-fuchsia-200">MOD MENU</h2>
+                <button
+                  type="button"
+                  aria-label="Close mod menu"
+                  onClick={() => setModMenuOpen(false)}
+                  className="w-8 h-8 rounded-lg bg-white/10 border border-white/15 text-white"
+                >
+                  ×
+                </button>
+              </div>
+              {!modUnlocked ? (
+                <div className="mt-3 space-y-2">
+                  <p className="text-xs text-white/80 leading-relaxed">
+                    هاد القائمة مخبية ومحلية في هاد الجهاز. أول مرة دير PIN (4+ أرقام/حروف) —
+                    من بعد غادي يتفتح بلا ما يعاود يطلبو حتى تدير Lock.
+                  </p>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={modPinInput}
+                    onChange={(e) => setModPinInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void submitModPin();
+                    }}
+                    placeholder="PIN"
+                    className="w-full rounded-lg bg-black/50 border border-white/20 px-3 py-2 text-center text-lg tracking-[0.3em] text-white outline-none focus:border-fuchsia-300"
+                  />
+                  {modPinError && <p className="text-xs text-rose-300">{modPinError}</p>}
+                  <button
+                    type="button"
+                    onClick={() => void submitModPin()}
+                    className="w-full py-2 rounded-lg bg-fuchsia-500/90 text-white font-bold"
+                  >
+                    فتح
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-3 space-y-2">
+                  <button
+                    type="button"
+                    data-testid="mod-aimbot-toggle"
+                    aria-pressed={aimbotEnabled}
+                    onClick={() => setAimbotEnabled((v) => !v)}
+                    className={`w-full py-2.5 rounded-lg border font-bold ${
+                      aimbotEnabled
+                        ? 'bg-rose-500/90 border-rose-300 text-white'
+                        : 'bg-white/8 border-white/20 text-white/85'
+                    }`}
+                  >
+                    Aimbot Head Lock — {aimbotEnabled ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="mod-esp-toggle"
+                    aria-pressed={espEnabled}
+                    onClick={() => setEspEnabled((v) => !v)}
+                    className={`w-full py-2.5 rounded-lg border font-bold ${
+                      espEnabled
+                        ? 'bg-rose-500/90 border-rose-300 text-white'
+                        : 'bg-white/8 border-white/20 text-white/85'
+                    }`}
+                  >
+                    ESP Lines — {espEnabled ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={lockModMenu}
+                    className="w-full py-2 rounded-lg bg-white/8 border border-white/15 text-sm text-white/75"
+                  >
+                    Lock (PIN المرة الجاية)
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}

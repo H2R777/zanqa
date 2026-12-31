@@ -622,6 +622,11 @@ export default function App() {
 
   const handlePrimaryStart = useCallback(() => {
     voice.unlockAudio();
+    if (hubGameMode === 'bots') {
+      setGameMode('bots');
+      setMode('game');
+      return;
+    }
     setGameMode(hubGameMode);
     if (hubGameMode !== 'shoot' && shootFormat === 'ffa') {
       setShootFormat('2v2');
@@ -718,9 +723,11 @@ export default function App() {
           />
         </LandscapeGuard>
       ) : mode === 'game' ? (
-        gameMode === 'shoot' ? (
+        gameMode === 'shoot' || gameMode === 'bots' ? (
           <ClashArenaView
-            format={squad.roomCode ? squad.roomShootFormat : shootFormat}
+            format={gameMode === 'bots' ? 'ffa' : squad.roomCode ? squad.roomShootFormat : shootFormat}
+            mapId={gameMode === 'bots' ? 'verdant' : 'plaza'}
+            botMode={gameMode === 'bots'}
             selectedCharacter={selectedCharacter}
             initialWeapon={selectedWeapon}
             graphics={graphics}

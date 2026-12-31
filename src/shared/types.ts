@@ -217,7 +217,7 @@ export type PlayerAnimState =
   | 'crouch'
   | 'prone';
 
-export type GameMode = 'parkour' | 'shoot' | 'ronda';
+export type GameMode = 'parkour' | 'shoot' | 'ronda' | 'bots';
 export type ShootFormat = '1v1' | '2v2' | '4v4' | 'ffa';
 export type TeamId = 'A' | 'B' | 'ffa';
 export type WeaponId = 'ak47' | 'ump45' | 'mp40';

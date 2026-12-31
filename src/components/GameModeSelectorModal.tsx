@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
-import { Check, Crosshair, Map, Spade, X } from 'lucide-react';
+import { Bot, Check, Crosshair, Map, Spade, X } from 'lucide-react';
 
-export type HubGameMode = 'ronda' | 'shoot' | 'parkour';
+export type HubGameMode = 'ronda' | 'shoot' | 'parkour' | 'bots';
 
 export interface HubModeOption {
   id: HubGameMode;
@@ -48,6 +48,17 @@ export const HUB_MODE_OPTIONS: HubModeOption[] = [
     accentBg: 'from-[#082f49]/90 via-[#0c4a6e]/80 to-[#0369a1]/70',
     accentText: 'text-[#bae6fd]',
     icon: Map,
+  },
+  {
+    id: 'bots',
+    title: 'Bot Arena',
+    badge: 'Verdant Ridge',
+    subtitle: 'Battle royale island vs 5 bots that roam, hunt and shoot back.',
+    meta: 'Solo · 5 bots · Verdant Ridge',
+    accentBorder: 'border-emerald-400',
+    accentBg: 'from-[#022c22]/90 via-[#065f46]/80 to-[#047857]/70',
+    accentText: 'text-[#a7f3d0]',
+    icon: Bot,
   },
 ];
 

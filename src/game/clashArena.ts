@@ -75,6 +75,10 @@ export interface ClashArenaMap {
   wallHeight: number;
   covers: CoverBox[];
   spawns: SpawnPoint[];
+  /** Optional terrain height sampler (Verdant Ridge); undefined = flat y=0 plaza. */
+  groundY?: (x: number, z: number) => number;
+  /** Optional water surface height sampler; grounded movement cannot enter deep water. */
+  waterY?: (x: number, z: number) => number;
 }
 
 /** Free-Fire-style ice wall (Gloo Wall): player-placed cover block. */
@@ -497,11 +501,41 @@ export function resolveClashShot(
     camPitch + s2 * spread * 0.65
   );
 
-  // Check ground plane intersection (y = 0)
+  // Ground intersection: terrain raymarch on heightfield maps, plain y=0
+  // plane on the flat plaza.
   let bestT = def.range;
   let hitCoverId: string | null = null;
   let hitCoverKind: CoverKind | null = null;
-  if (dir.y < -0.001) {
+  if (map.groundY) {
+    const above = eye.y - (map.groundY(eye.x, eye.z) + 0.02);
+    if (above > 0) {
+      let prevT = 0.5;
+      for (let t = 2.5; t <= Math.min(bestT, 500); t += 2.5) {
+        const px = eye.x + dir.x * t;
+        const py = eye.y + dir.y * t;
+        const pz = eye.z + dir.z * t;
+        if (py <= map.groundY(px, pz) + 0.02) {
+          let lo = prevT;
+          let hi = t;
+          for (let k = 0; k < 5; k++) {
+            const mid = (lo + hi) / 2;
+            const mx = eye.x + dir.x * mid;
+            const my = eye.y + dir.y * mid;
+            const mz = eye.z + dir.z * mid;
+            if (my <= map.groundY(mx, mz) + 0.02) hi = mid;
+            else lo = mid;
+          }
+          if (hi < bestT) {
+            bestT = hi;
+            hitCoverId = 'ground';
+            hitCoverKind = 'wall';
+          }
+          break;
+        }
+        prevT = t;
+      }
+    }
+  } else if (dir.y < -0.001) {
     const tGround = -eye.y / dir.y;
     if (tGround > 0.05 && tGround < bestT) {
       bestT = tGround;
@@ -597,8 +631,9 @@ export function computeClashCamera(
   const vertOffset = Math.sin(safePitch) * dist;
 
   const desiredX = pivotX - fwdX * horizDist + rightX * (shoulder * 0.4);
-  const desiredY = Math.max(0.55, pivotY + vertOffset + 0.25);
   const desiredZ = pivotZ - fwdZ * horizDist + rightZ * (shoulder * 0.4);
+  const floorY = map.groundY ? map.groundY(desiredX, desiredZ) + 0.45 : 0.55;
+  const desiredY = Math.max(floorY, pivotY + vertOffset + 0.25);
 
   const rx = desiredX - pivotX;
   const ry = desiredY - pivotY;
@@ -820,13 +855,46 @@ export function stepClashPlayer(
   const prevZ = player.z;
   const wasOnGround = player.onGround;
 
+  // Heightfield maps (Verdant Ridge): while grounded on terrain, block walking
+  // up impassable slopes or into deep water. Cover tops (bridge decks, roofs)
+  // stay walkable via the cover pass below. Skipped on the flat plaza.
+  if (map.groundY && wasOnGround) {
+    const nx = Math.max(-map.halfW + PLAYER3D_RADIUS, Math.min(map.halfW - PLAYER3D_RADIUS, player.x + player.vx * dt));
+    const nz = Math.max(-map.halfD + PLAYER3D_RADIUS, Math.min(map.halfD - PLAYER3D_RADIUS, player.z + player.vz * dt));
+    let blocked = false;
+    if (player.standingPlatformId === 'floor' && map.groundY(nx, nz) - player.y > 1.15) {
+      blocked = true;
+    }
+    if (!blocked && map.waterY && player.y >= map.waterY(player.x, player.z) - 0.45) {
+      let support = map.groundY(nx, nz);
+      for (const c of map.covers) {
+        if (c.kind === 'tree') continue;
+        const topY = c.y + c.h / 2;
+        if (
+          topY > support &&
+          topY <= player.y + 0.6 &&
+          Math.abs(nx - c.x) < c.w / 2 + PLAYER3D_RADIUS &&
+          Math.abs(nz - c.z) < c.d / 2 + PLAYER3D_RADIUS
+        ) {
+          support = topY;
+        }
+      }
+      if (support < map.waterY(nx, nz) - 0.45) blocked = true;
+    }
+    if (blocked) {
+      player.vx = 0;
+      player.vz = 0;
+    }
+  }
+
   player.x = Math.max(-map.halfW + PLAYER3D_RADIUS, Math.min(map.halfW - PLAYER3D_RADIUS, player.x + player.vx * dt));
   player.z = Math.max(-map.halfD + PLAYER3D_RADIUS, Math.min(map.halfD - PLAYER3D_RADIUS, player.z + player.vz * dt));
   player.y += player.vy * dt;
 
   player.onGround = false;
-  if (player.y <= 0) {
-    player.y = 0;
+  const terrainGround = map.groundY ? map.groundY(player.x, player.z) : 0;
+  if (player.y <= terrainGround) {
+    player.y = terrainGround;
     player.vy = 0;
     player.onGround = true;
     player.standingPlatformId = 'floor';
