@@ -11,7 +11,7 @@ export const CLASH_CROUCH_HEIGHT = 1.2;
 export const CLASH_STAND_HEIGHT = 1.78;
 export const CLASH_PLAYER_RADIUS = 0.42;
 
-export type CoverKind = 'wall' | 'crate' | 'car' | 'tree';
+export type CoverKind = 'wall' | 'crate' | 'car' | 'tree' | 'planter';
 
 export interface CoverBox {
   id: string;
@@ -307,6 +307,17 @@ export function createClashCovers(): CoverBox[] {
     { id: 'tree-mid-ne', kind: 'tree', x: 7.5, y: 2.1, z: -14.2, w: 0.9, h: 4.2, d: 0.9, variant: 'olive' },
     { id: 'tree-mid-sw', kind: 'tree', x: -7.5, y: 2.1, z: 14.2, w: 0.9, h: 4.2, d: 0.9, variant: 'olive' },
     { id: 'tree-mid-se', kind: 'tree', x: 7.5, y: 2.1, z: 14.2, w: 0.9, h: 4.2, d: 0.9, variant: 'olive' },
+
+    // Tree planter bases (terracotta curb drawn by buildTreeMesh) — stand-on
+    // colliders so feet rest on the planter instead of sinking through it.
+    { id: 'planter-nw', kind: 'planter', x: -17.5, y: 0.18, z: -15.5, w: 1.55, h: 0.36, d: 1.55 },
+    { id: 'planter-ne', kind: 'planter', x: 17.5, y: 0.18, z: -15.5, w: 1.55, h: 0.36, d: 1.55 },
+    { id: 'planter-sw', kind: 'planter', x: -17.5, y: 0.18, z: 15.5, w: 1.55, h: 0.36, d: 1.55 },
+    { id: 'planter-se', kind: 'planter', x: 17.5, y: 0.18, z: 15.5, w: 1.55, h: 0.36, d: 1.55 },
+    { id: 'planter-mid-nw', kind: 'planter', x: -7.5, y: 0.18, z: -14.2, w: 1.55, h: 0.36, d: 1.55 },
+    { id: 'planter-mid-ne', kind: 'planter', x: 7.5, y: 0.18, z: -14.2, w: 1.55, h: 0.36, d: 1.55 },
+    { id: 'planter-mid-sw', kind: 'planter', x: -7.5, y: 0.18, z: 14.2, w: 1.55, h: 0.36, d: 1.55 },
+    { id: 'planter-mid-se', kind: 'planter', x: 7.5, y: 0.18, z: 14.2, w: 1.55, h: 0.36, d: 1.55 },
   ];
 }
 

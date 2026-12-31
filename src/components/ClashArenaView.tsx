@@ -194,6 +194,7 @@ interface ArenaHudSnapshot {
   reloading: boolean;
   reloadPct: number;
   sprinting: boolean;
+  sprintLatched: boolean;
   prone: boolean;
   pushCooldown: number;
   inPushRange: boolean;
@@ -327,6 +328,7 @@ export function ClashArenaView({
     reloading: false,
     reloadPct: 0,
     sprinting: false,
+    sprintLatched: false,
     prone: false,
     pushCooldown: 0,
     inPushRange: false,
@@ -419,7 +421,6 @@ export function ClashArenaView({
     crouch: false,
     ads: false,
     fire: false,
-    runKey: false,
     prone: false,
   });
   const edgesRef = useRef({
@@ -430,9 +431,9 @@ export function ClashArenaView({
     icePressed: false,
     firePressed: false,
     reloadPressed: false,
+    sprintToggle: false,
   });
   const joyVecRef = useRef({ x: 0, y: 0 });
-  const sprintToggleRef = useRef(false);
   const ammoRef = useRef<Record<WeaponId, number>>(
     Object.fromEntries(WEAPON_LIST.map((w) => [w.id, w.magSize])) as Record<WeaponId, number>
   );
@@ -533,6 +534,8 @@ export function ClashArenaView({
     p.vy = 0;
     p.vz = 0;
     p.yaw = sp.yaw;
+    p.sprintLatched = false;
+    p.sprintSteerTimer = 0;
     camYawRef.current = sp.yaw;
     camPitchRef.current = 0.05;
     p.hp = CLASH_PLAYER_MAX_HP;
@@ -738,7 +741,7 @@ export function ClashArenaView({
           heldRef.current.jump = true;
         } else if (action === 'crouch') heldRef.current.crouch = true;
         else if (action === 'ads') heldRef.current.ads = !heldRef.current.ads;
-        else if (action === 'run') heldRef.current.runKey = true;
+        else if (action === 'run' && !e.repeat) edgesRef.current.sprintToggle = true;
         else if (action === 'prone' && !e.repeat) heldRef.current.prone = !heldRef.current.prone;
         else if (action === 'dash') edgesRef.current.dashPressed = true;
         else if (action === 'reload') edgesRef.current.reloadPressed = true;
@@ -768,7 +771,6 @@ export function ClashArenaView({
           heldRef.current.jump = false;
           edgesRef.current.jumpReleased = true;
         } else if (action === 'crouch') heldRef.current.crouch = false;
-        else if (action === 'run') heldRef.current.runKey = false;
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1237,12 +1239,13 @@ export function ClashArenaView({
           fireHeld: heldRef.current.fire,
           fromAnalog: usingJoy,
           analogMag: usingJoy ? Math.min(1, joyMag) : undefined,
-          sprintHeld: sprintToggleRef.current || heldRef.current.runKey,
+          sprintTogglePressed: edgesRef.current.sprintToggle,
           proneHeld: heldRef.current.prone,
         };
         edgesRef.current.jumpPressed = false;
         edgesRef.current.jumpReleased = false;
         edgesRef.current.dashPressed = false;
+        edgesRef.current.sprintToggle = false;
 
         const stepRes = stepClashPlayer(p, input, arenaMap, dt, iceWallsRef.current);
         if (stepRes.jumped) zanqaAudio.jump(false);
@@ -1794,6 +1797,7 @@ export function ClashArenaView({
               ? Math.max(0, Math.min(1, 1 - (reloadUntilRef.current - performance.now()) / (getWeaponById(reloadForRef.current).reloadTimeSec * 1000)))
               : 0,
           sprinting: Math.hypot(p.vx, p.vz) > 8.6 && p.onGround && !p.crouching,
+          sprintLatched: p.sprintLatched,
           prone: p.prone,
           pushCooldown: p.pushCooldown,
           inPushRange: Boolean(pushMatch),
@@ -2650,13 +2654,13 @@ export function ClashArenaView({
               return;
             }
             e.stopPropagation();
-            sprintToggleRef.current = !sprintToggleRef.current;
+            edgesRef.current.sprintToggle = true;
           }}
           onPointerMove={handleHudDragMove}
           onPointerUp={handleHudDragEnd}
           onPointerCancel={handleHudDragEnd}
           className={`pointer-events-auto absolute w-11 h-11 sm:w-12 sm:h-12 rounded-full border flex items-center justify-center active:scale-95 shadow-lg touch-none transition-colors ${
-            hud.sprinting && !editingHud
+            (hud.sprinting || hud.sprintLatched) && !editingHud
               ? 'bg-[#f97316] border-white text-white shadow-[0_0_16px_rgba(249,115,22,0.8)]'
               : 'bg-black/45 backdrop-blur-sm border-white/45 text-white'
           } ${getEditRingClass('run')}`}

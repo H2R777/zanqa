@@ -1056,6 +1056,8 @@ export function buildClashArenaScene(
       group.add(buildVehicleMesh(cover, textures, shadowMat, trackGeo, trackMat));
     } else if (cover.kind === 'tree') {
       group.add(buildTreeMesh(cover, shadowMat, trackGeo, trackMat));
+    } else if (cover.kind === 'planter') {
+      // Collision-only: the planter curb mesh is drawn by buildTreeMesh.
     }
   }
 

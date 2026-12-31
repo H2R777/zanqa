@@ -355,7 +355,7 @@ describe('Clash Shoot Arena', () => {
     assert.ok(head.pitch < chest.pitch, `head pitch=${head.pitch} should aim higher than chest=${chest.pitch}`);
   });
 
-  it('analog run stick: partial tilt walks, full tilt sprints, keyboard unchanged', () => {
+  it('analog stick walks only (never auto-sprints); sprint is a toggle latch with clean cancels', () => {
     const emptyMap = { halfW: 30, halfD: 30, wallHeight: 5, covers: [], spawns: [] };
     const baseInput = {
       moveForward: 1,
@@ -370,26 +370,92 @@ describe('Clash Shoot Arena', () => {
       adsHeld: false,
       fireHeld: false,
     };
-    const runSpeed = (extra: Partial<typeof baseInput> & { fromAnalog?: boolean; analogMag?: number; sprintHeld?: boolean }) => {
+    type Extra = Partial<typeof baseInput> & { fromAnalog?: boolean; analogMag?: number; sprintTogglePressed?: boolean };
+    const drive = (steps: Array<{ n: number; input: Extra }>) => {
       const p = createClashPlayer({ id: 's', team: 'A', x: 0, y: 0, z: 0, yaw: Math.PI / 2 }, 'A', 'ak47');
-      for (let i = 0; i < 40; i++) stepClashPlayer(p, { ...baseInput, ...extra }, emptyMap, 0.04);
-      return Math.hypot(p.vx, p.vz);
+      for (const seg of steps) {
+        const inp = { ...baseInput, ...seg.input };
+        for (let i = 0; i < seg.n; i++) {
+          stepClashPlayer(p, { ...inp, sprintTogglePressed: i === 0 ? seg.input.sprintTogglePressed : undefined }, emptyMap, 0.04);
+        }
+      }
+      return p;
     };
+    const speedOf = (p: ReturnType<typeof createClashPlayer>) => Math.hypot(p.vx, p.vz);
 
-    const keyboard = runSpeed({});
-    const analogWalk = runSpeed({ fromAnalog: true, analogMag: 0.4, moveForward: 0.4 });
-    const analogSprint = runSpeed({ fromAnalog: true, analogMag: 1 });
-
+    const keyboard = speedOf(drive([{ n: 40, input: {} }]));
     assert.ok(keyboard > CLASH_MOVE_SPEED * 0.8 && keyboard < CLASH_MOVE_SPEED * 1.05, `keyboard=${keyboard}`);
-    assert.ok(analogWalk > 1.8 && analogWalk < keyboard * 0.6, `analog walk=${analogWalk}`);
-    assert.ok(analogSprint > keyboard * 1.08, `analog sprint=${analogSprint} vs keyboard=${keyboard}`);
 
-    // Dedicated RUN toggle/key sprints even without the analog stick,
-    // and is cancelled while crouched.
-    const btnSprint = runSpeed({ sprintHeld: true });
-    assert.ok(btnSprint > keyboard * 1.15, `run button sprint=${btnSprint} vs keyboard=${keyboard}`);
-    const crouchSprint = runSpeed({ sprintHeld: true, crouchHeld: true });
-    assert.ok(crouchSprint < keyboard * 0.8, `crouch+sprint=${crouchSprint}`);
+    // Analog partial tilt walks slow; FULL tilt is still plain walk speed.
+    const analogWalk = speedOf(drive([{ n: 40, input: { fromAnalog: true, analogMag: 0.4, moveForward: 0.4 } }]));
+    assert.ok(analogWalk > 0.5 && analogWalk < keyboard * 0.6, `analogWalk=${analogWalk}`);
+    const analogFull = speedOf(drive([{ n: 40, input: { fromAnalog: true, analogMag: 1 } }]));
+    assert.ok(analogFull < keyboard * 1.05, `analogFull=${analogFull} (must not auto-sprint)`);
+
+    // One toggle edge latches sprint while running forward.
+    const sprinted = drive([{ n: 40, input: { sprintTogglePressed: true } }]);
+    assert.ok(speedOf(sprinted) > keyboard * 1.15, `sprint=${speedOf(sprinted)}`);
+    assert.equal(sprinted.sprintLatched, true);
+
+    // Sustained sideways steering cancels the latch; steering back does NOT re-engage.
+    const cancelled = drive([
+      { n: 30, input: { sprintTogglePressed: true } },
+      { n: 20, input: { moveForward: 0, moveRight: 1 } },
+      { n: 40, input: {} },
+    ]);
+    assert.equal(cancelled.sprintLatched, false);
+    assert.ok(speedOf(cancelled) < keyboard * 1.05, `after cancel=${speedOf(cancelled)}`);
+
+    // ADS cancels the latch immediately.
+    const adsCancel = drive([
+      { n: 30, input: { sprintTogglePressed: true } },
+      { n: 5, input: { adsHeld: true } },
+    ]);
+    assert.equal(adsCancel.sprintLatched, false);
+
+    // Crouch cancels the latch too.
+    const crouchCancel = drive([
+      { n: 30, input: { sprintTogglePressed: true } },
+      { n: 5, input: { crouchHeld: true } },
+    ]);
+    assert.equal(crouchCancel.sprintLatched, false);
+
+    // A second toggle press turns sprint off.
+    const toggledOff = drive([
+      { n: 20, input: { sprintTogglePressed: true } },
+      { n: 20, input: { sprintTogglePressed: true } },
+    ]);
+    assert.equal(toggledOff.sprintLatched, false);
+  });
+
+  it('facing: idle camera orbit never rotates the body; movement heading and ADS do', () => {
+    const emptyMap = { halfW: 30, halfD: 30, wallHeight: 5, covers: [], spawns: [] };
+    const baseInput = {
+      moveForward: 0,
+      moveRight: 0,
+      camYaw: 0,
+      camPitch: 0,
+      jumpHeld: false,
+      jumpJustPressed: false,
+      jumpJustReleased: false,
+      dashJustPressed: false,
+      crouchHeld: false,
+      adsHeld: false,
+      fireHeld: false,
+    };
+    const p = createClashPlayer({ id: 's', team: 'A', x: 0, y: 0, z: 0, yaw: Math.PI }, 'A', 'ak47');
+
+    // Idle: camera orbits a full turn — body facing must not move.
+    for (let i = 0; i < 40; i++) stepClashPlayer(p, { ...baseInput, camYaw: (i / 40) * Math.PI * 2 }, emptyMap, 0.04);
+    assert.ok(Math.abs(p.yaw - Math.PI) < 0.01, `idle yaw=${p.yaw}`);
+
+    // Moving forward with camYaw=0 (+Z): body turns to the movement heading.
+    for (let i = 0; i < 60; i++) stepClashPlayer(p, { ...baseInput, camYaw: 0, moveForward: 1 }, emptyMap, 0.04);
+    assert.ok(Math.abs(p.yaw) < 0.05 || Math.abs(Math.abs(p.yaw) - Math.PI * 2) < 0.05, `move yaw=${p.yaw}`);
+
+    // ADS with no movement input: body aligns to the camera aim line.
+    for (let i = 0; i < 40; i++) stepClashPlayer(p, { ...baseInput, camYaw: Math.PI / 2, adsHeld: true }, emptyMap, 0.04);
+    assert.ok(Math.abs(p.yaw - Math.PI / 2) < 0.05, `ads yaw=${p.yaw}`);
   });
 
   it('prone: distinct animState, slowest crawl, cancels crouch and sprint', () => {
@@ -418,7 +484,7 @@ describe('Clash Shoot Arena', () => {
     assert.ok(proneSpeed > 0.5 && proneSpeed < CLASH_CROUCH_SPEED * 0.8, `proneSpeed=${proneSpeed}`);
 
     const p2 = mk();
-    for (let i = 0; i < 40; i++) stepClashPlayer(p2, { ...baseInput, proneHeld: true, sprintHeld: true }, emptyMap, 0.04);
+    for (let i = 0; i < 40; i++) stepClashPlayer(p2, { ...baseInput, proneHeld: true, sprintTogglePressed: i === 0 }, emptyMap, 0.04);
     assert.equal(p2.animState, 'prone');
     assert.ok(Math.hypot(p2.vx, p2.vz) < CLASH_CROUCH_SPEED * 0.8, `prone+sprint=${Math.hypot(p2.vx, p2.vz)}`);
 

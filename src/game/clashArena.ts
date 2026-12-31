@@ -166,6 +166,9 @@ export interface ClashPlayerState extends Player3DState {
   crouching: boolean;
   prone: boolean;
   ads: boolean;
+  /** Sprint toggle latch (FF-style): flipped by RUN button/key edge, cancels on steer/aim. */
+  sprintLatched: boolean;
+  sprintSteerTimer: number;
   kills: number;
   deaths: number;
   shotsFired: number;
@@ -186,12 +189,12 @@ export interface ClashInput {
   crouchHeld: boolean;
   adsHeld: boolean;
   fireHeld: boolean;
-  /** True when movement comes from the analog run stick (tilt controls speed). */
+  /** True when movement comes from the analog run stick (tilt scales walk speed only). */
   fromAnalog?: boolean;
   /** Joystick tilt magnitude 0..1 (only meaningful when fromAnalog). */
   analogMag?: number;
-  /** Dedicated run/sprint held (HUD RUN toggle or sprint key). */
-  sprintHeld?: boolean;
+  /** Sprint toggle edge (RUN button tap / sprint key press) — flips the sprint latch. */
+  sprintTogglePressed?: boolean;
   /** Prone (lying flat) held/toggled. */
   proneHeld?: boolean;
 }
@@ -343,6 +346,8 @@ export function createClashPlayer(
     crouching: false,
     prone: false,
     ads: false,
+    sprintLatched: false,
+    sprintSteerTimer: 0,
     kills: 0,
     deaths: 0,
     shotsFired: 0,
@@ -610,7 +615,8 @@ export function computeClashCamera(
       rx / rayLen,
       ry / rayLen,
       rz / rayLen,
-      { x: c.x, y: c.y, z: c.z, w: c.w + 0.3, h: c.h + 0.25, d: c.d + 0.3 },
+      // Spherecast-equivalent: ray vs cover expanded by the camera radius
+      { x: c.x, y: c.y, z: c.z, w: c.w + 0.7, h: c.h + 0.5, d: c.d + 0.7 },
       bestDist
     );
     if (hit && hit.t < bestDist) {
@@ -720,10 +726,15 @@ export function stepClashPlayer(
     ? { x: 0, z: 0, mag: 0 }
     : computeCameraRelativeMove(input.moveForward, input.moveRight, input.camYaw);
 
-  // In shooter combat, always orient character toward aim direction when aiming/firing/ADS,
-  // and turn sharply with camera yaw like Free Fire over-the-shoulder aiming.
+  // Free Fire facing: the body follows the movement heading while moving (the
+  // camera orbits freely and never drags the character around); it aligns to
+  // the aim line only while ADS/firing. Idle keeps the last facing.
   if (!stunned) {
-    player.yaw = dampAngle(player.yaw, input.camYaw, input.fireHeld || input.adsHeld ? 26 : 16, dt);
+    if (input.adsHeld || input.fireHeld || player.shootAnimTimer > 0) {
+      player.yaw = dampAngle(player.yaw, input.camYaw, 22, dt);
+    } else if (move.mag > 0.18) {
+      player.yaw = dampAngle(player.yaw, Math.atan2(move.x, move.z), 12, dt);
+    }
   }
 
   const weapon = getWeaponById(player.weapon);
@@ -738,11 +749,25 @@ export function stepClashPlayer(
     out.dashed = true;
   }
 
-  // Free Fire sprint: full analog tilt OR the dedicated run toggle/key.
-  // Partial tilt walks (move.mag scales it); crouch, ADS and airborne cancel.
-  const analogTilt = input.fromAnalog ? Math.min(1, Math.max(0, input.analogMag ?? move.mag)) : 0;
+  // Free Fire sprint latch: RUN button/key edge toggles it; WASD/analog alone
+  // never sprint. Cancels cleanly on ADS/crouch/prone/death or sustained
+  // off-axis steering (>55° from camera-forward) and never auto re-engages.
+  if (input.sprintTogglePressed) player.sprintLatched = !player.sprintLatched;
+  if (!player.alive || stunned || player.ads || player.crouching || player.prone) player.sprintLatched = false;
+  const camFwdX = Math.sin(input.camYaw);
+  const camFwdZ = Math.cos(input.camYaw);
+  const fwdDot = move.mag > 0.05 ? (move.x * camFwdX + move.z * camFwdZ) / move.mag : 1;
+  if (player.sprintLatched && move.mag > 0.25 && fwdDot < 0.5) {
+    player.sprintSteerTimer += dt;
+    if (player.sprintSteerTimer > 0.12) {
+      player.sprintLatched = false;
+      player.sprintSteerTimer = 0;
+    }
+  } else {
+    player.sprintSteerTimer = 0;
+  }
   const sprinting =
-    !player.prone && !player.crouching && !player.ads && player.onGround && (input.sprintHeld === true || analogTilt > 0.92);
+    player.sprintLatched && !player.prone && !player.crouching && !player.ads && player.onGround && fwdDot > 0.5;
   const sprintMult = sprinting ? CLASH_SPRINT_MULT : 1;
 
   const baseSpeed = player.prone ? CLASH_PRONE_SPEED : player.crouching ? CLASH_CROUCH_SPEED : CLASH_MOVE_SPEED;
@@ -1048,7 +1073,7 @@ export function computeSpectateCamera(
     const ndz = dirZ / len;
     let bestT = len;
     for (const c of map.covers) {
-      const hit = rayIntersectAABB(pivotX, pivotY, pivotZ, ndx, ndy, ndz, c, len);
+      const hit = rayIntersectAABB(pivotX, pivotY, pivotZ, ndx, ndy, ndz, { x: c.x, y: c.y, z: c.z, w: c.w + 0.7, h: c.h + 0.5, d: c.d + 0.7 }, len);
       if (hit && hit.t < bestT) {
         bestT = Math.max(2.0, hit.t - 0.35);
         clipped = true;
