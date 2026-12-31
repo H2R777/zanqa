@@ -580,8 +580,8 @@ export function computeClashCamera(
   const rightX = -fwdZ;
   const rightZ = fwdX;
 
-  const dist = player.ads ? 2.65 : 4.55;
-  const shoulder = player.ads ? 0.68 : 0.86;
+  const dist = player.ads ? 2.85 : 4.55;
+  const shoulder = player.ads ? 0.8 : 0.86;
   const targetHeight = player.prone ? 0.85 : player.crouching ? 1.12 : 1.5;
 
   const pivotX = player.x + rightX * shoulder * 0.6;
@@ -614,7 +614,8 @@ export function computeClashCamera(
       bestDist
     );
     if (hit && hit.t < bestDist) {
-      bestDist = Math.max(0.95, hit.t - 0.18);
+      // Floor keeps the camera out of the character's head when hugging cover
+      bestDist = Math.max(player.ads ? 1.95 : 2.25, hit.t - 0.18);
       clipped = true;
     }
   }
@@ -1049,7 +1050,7 @@ export function computeSpectateCamera(
     for (const c of map.covers) {
       const hit = rayIntersectAABB(pivotX, pivotY, pivotZ, ndx, ndy, ndz, c, len);
       if (hit && hit.t < bestT) {
-        bestT = Math.max(0.9, hit.t - 0.35);
+        bestT = Math.max(2.0, hit.t - 0.35);
         clipped = true;
       }
     }

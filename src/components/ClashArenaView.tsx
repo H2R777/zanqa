@@ -401,6 +401,7 @@ export function ClashArenaView({
   const remoteDeathAtRef = useRef(new Map<string, number>());
   const remoteLastShotRef = useRef(new Map<string, number>());
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
+  const camSmoothRef = useRef<THREE.Vector3 | null>(null);
   const assistLockIdRef = useRef<string | null>(null);
   const assistRiseRef = useRef(0);
   const placeIceWallRef = useRef<((id: string, ownerId: string, x: number, y: number, z: number, yaw: number) => void) | null>(null);
@@ -1693,6 +1694,7 @@ export function ClashArenaView({
       let activeSpectateTeam: TeamId | null = null;
       let teammatesAliveCount = 0;
       let aliveSpectateCount = 0;
+      let desiredCam: { x: number; y: number; z: number; lx: number; ly: number; lz: number } | null = null;
       if (!p.alive) {
         const candidates = [...remoteInterpRef.current.entries()].map(([id, interp]) => {
           const pkt = sq.remoteStatesRef.current.get(id);
@@ -1731,18 +1733,29 @@ export function ClashArenaView({
           activeSpectateHp = specTarget.hp;
           activeSpectateTeam = specTarget.team;
           const specCam = computeSpectateCamera(specTarget, camYawRef.current, camPitchRef.current, arenaMap);
-          camera.position.set(specCam.camX, specCam.camY, specCam.camZ);
-          camera.lookAt(specCam.lookX, specCam.lookY, specCam.lookZ);
-        } else {
-          const camRes = computeClashCamera(p, camYawRef.current, camPitchRef.current, arenaMap);
-          camera.position.set(camRes.camX, camRes.camY, camRes.camZ);
-          camera.lookAt(camRes.lookX, camRes.lookY, camRes.lookZ);
+          desiredCam = { x: specCam.camX, y: specCam.camY, z: specCam.camZ, lx: specCam.lookX, ly: specCam.lookY, lz: specCam.lookZ };
         }
-      } else {
-        const camRes = computeClashCamera(p, camYawRef.current, camPitchRef.current, arenaMap);
-        camera.position.set(camRes.camX, camRes.camY, camRes.camZ);
-        camera.lookAt(camRes.lookX, camRes.lookY, camRes.lookZ);
       }
+      if (!desiredCam) {
+        const camRes = computeClashCamera(p, camYawRef.current, camPitchRef.current, arenaMap);
+        desiredCam = { x: camRes.camX, y: camRes.camY, z: camRes.camZ, lx: camRes.lookX, ly: camRes.lookY, lz: camRes.lookZ };
+      }
+      // Smooth camera dollies so ADS zoom / cover pull-in never slam into the
+      // character's head; snap only on teleports (respawn / spectate switches).
+      let camPos = camSmoothRef.current;
+      const cdx = desiredCam.x - (camPos?.x ?? desiredCam.x);
+      const cdy = desiredCam.y - (camPos?.y ?? desiredCam.y);
+      const cdz = desiredCam.z - (camPos?.z ?? desiredCam.z);
+      if (!camPos || cdx * cdx + cdy * cdy + cdz * cdz > 64) {
+        camPos = new THREE.Vector3(desiredCam.x, desiredCam.y, desiredCam.z);
+        camSmoothRef.current = camPos;
+      } else {
+        camPos.x = THREE.MathUtils.damp(camPos.x, desiredCam.x, 22, dt);
+        camPos.y = THREE.MathUtils.damp(camPos.y, desiredCam.y, 22, dt);
+        camPos.z = THREE.MathUtils.damp(camPos.z, desiredCam.z, 22, dt);
+      }
+      camera.position.copy(camPos);
+      camera.lookAt(desiredCam.lx, desiredCam.ly, desiredCam.lz);
 
       updateNameplates();
       drawMinimap(elapsed);

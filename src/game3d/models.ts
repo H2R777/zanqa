@@ -769,6 +769,7 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
     if (st === 'knockdown' || (a.knockdownTimer ?? 0) > 0) clipKey = 'death';
     else if (st === 'prone') clipKey = 'prone';
     else if (st === 'shoot' || (a.shootTimer ?? 0) > 0) clipKey = a.prone ? 'prone' : 'shoot';
+    else if (a.ads && !a.prone && st !== 'crouch' && speedRatio < 0.45) { clipKey = 'shoot'; timeScale = 0.3; }
     else if (st === 'crouch') clipKey = 'crouch';
     else if (st === 'jump' || st === 'fall') clipKey = 'jump';
     else if (speedRatio > 0.06) {
@@ -794,7 +795,8 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
     const clip = rig.extClips.get(clipKey);
     if (clip) {
       const action = rig.extMixer.clipAction(clip);
-      if (clipKey === 'death') {
+      if (clipKey === 'death' || clipKey === 'prone') {
+        // Prone clip = drop-to-ground transition + hold: play once, freeze lying aimed
         action.setLoop(THREE.LoopOnce, 1);
         action.clampWhenFinished = true;
       }

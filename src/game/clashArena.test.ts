@@ -10,6 +10,7 @@ import {
   createClashArenaMap,
   createClashPlayer,
   computeAimAssist,
+  computeClashCamera,
   cycleSpectateTargetId,
   isSquadEliminationFormat,
   pickRespawnPoint,
@@ -425,5 +426,29 @@ describe('Clash Shoot Arena', () => {
     for (let i = 0; i < 5; i++) stepClashPlayer(p3, { ...baseInput, crouchHeld: true }, emptyMap, 0.04);
     assert.equal(p3.animState, 'crouch');
     assert.equal(p3.prone, false);
+  });
+
+  it('camera pull-in keeps a sane minimum distance (never inside the character)', () => {
+    const map = createClashArenaMap();
+    map.covers = [{ ...map.covers[0], x: 0, y: 0.9, z: -2.2, w: 2, h: 1.8, d: 0.8 }]; // y = box center
+    const mk = (ads: boolean) => {
+      const p = createClashPlayer({ id: 's', team: 'A', x: 0, y: 0, z: 0, yaw: 0 }, 'A', 'ak47');
+      p.ads = ads;
+      return p;
+    };
+    const camDist = (ads: boolean) => {
+      const cam = computeClashCamera(mk(ads), 0, 0, map);
+      assert.equal(cam.clipped, true);
+      const px = -(ads ? 0.8 : 0.86) * 0.6; // pivot x (camYaw 0 -> right = -X), pivot y = 1.5
+      return Math.hypot(cam.camX - px, cam.camY - 1.5, cam.camZ);
+    };
+    assert.ok(camDist(false) >= 2.2, `normal pull-in dist=${camDist(false)}`);
+    assert.ok(camDist(true) >= 1.9, `ads pull-in dist=${camDist(true)}`);
+
+    const open = createClashArenaMap();
+    open.covers = [];
+    const cam = computeClashCamera(mk(false), 0, 0, open);
+    assert.equal(cam.clipped, false);
+    assert.ok(Math.hypot(cam.camX + 0.86 * 0.6, cam.camY - 1.5, cam.camZ) > 4.3);
   });
 });
