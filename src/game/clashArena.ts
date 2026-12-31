@@ -55,6 +55,8 @@ export const CLASH_RESPAWN_DELAY_SEC = 3.0;
 export const CLASH_MOVE_SPEED = 7.6;
 export const CLASH_CROUCH_SPEED = 4.2;
 export const CLASH_ADS_SPEED_MULT = 0.68;
+/** Free Fire sprint multiplier when the run stick is pushed fully or RUN held. */
+export const CLASH_SPRINT_MULT = 1.25;
 
 export interface SpawnPoint {
   id: string;
@@ -185,6 +187,8 @@ export interface ClashInput {
   fromAnalog?: boolean;
   /** Joystick tilt magnitude 0..1 (only meaningful when fromAnalog). */
   analogMag?: number;
+  /** Dedicated run/sprint held (HUD RUN toggle or sprint key). */
+  sprintHeld?: boolean;
 }
 
 export interface ClashTargetPlayer {
@@ -725,13 +729,15 @@ export function stepClashPlayer(
     out.dashed = true;
   }
 
-  // Analog run stick (Free Fire): partial tilt = walk, full tilt = sprint.
-  // Keyboard input keeps today's exact speed (no bonus without the stick).
+  // Free Fire sprint: full analog tilt OR the dedicated run toggle/key.
+  // Partial tilt walks (move.mag scales it); crouch, ADS and airborne cancel.
   const analogTilt = input.fromAnalog ? Math.min(1, Math.max(0, input.analogMag ?? move.mag)) : 0;
-  const sprintBonus = analogTilt > 0.92 ? 1.15 : 1;
+  const sprinting =
+    !player.crouching && !player.ads && player.onGround && (input.sprintHeld === true || analogTilt > 0.92);
+  const sprintMult = sprinting ? CLASH_SPRINT_MULT : 1;
 
   const baseSpeed = player.crouching ? CLASH_CROUCH_SPEED : CLASH_MOVE_SPEED;
-  const maxSpd = baseSpeed * weapon.moveSpeedMult * (player.ads ? CLASH_ADS_SPEED_MULT : 1);
+  const maxSpd = baseSpeed * weapon.moveSpeedMult * sprintMult * (player.ads ? CLASH_ADS_SPEED_MULT : 1);
 
   if (player.dashTimer > 0) {
     player.dashTimer = Math.max(0, player.dashTimer - dt);
@@ -741,8 +747,8 @@ export function stepClashPlayer(
     player.vz *= drag;
   } else {
     const accel = player.onGround ? GROUND_ACCEL_3D : AIR_ACCEL_3D;
-    const targetVx = move.x * maxSpd * sprintBonus;
-    const targetVz = move.z * maxSpd * sprintBonus;
+    const targetVx = move.x * maxSpd;
+    const targetVz = move.z * maxSpd;
     const dvx = targetVx - player.vx;
     const dvz = targetVz - player.vz;
     const dvLen = Math.hypot(dvx, dvz);

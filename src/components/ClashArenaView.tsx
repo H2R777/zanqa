@@ -187,6 +187,11 @@ interface ArenaHudSnapshot {
   shotsFired: number;
   crouching: boolean;
   ads: boolean;
+  ammoInMag: number;
+  magSize: number;
+  reloading: boolean;
+  reloadPct: number;
+  sprinting: boolean;
   pushCooldown: number;
   inPushRange: boolean;
   remoteCount: number;
@@ -268,8 +273,10 @@ export function ClashArenaView({
   }, []);
   const [muted, setMuted] = useState(false);
   const [killFeed, setKillFeed] = useState<KillFeedEntry[]>([]);
+  const [killBanner, setKillBanner] = useState<{ text: string; id: number } | null>(null);
   const [damagePopup, setDamagePopup] = useState<FloatingDamage | null>(null);
   const [joyKnob, setJoyKnob] = useState({ x: 0, y: 0, active: false });
+  const [joyBase, setJoyBase] = useState<{ x: number; y: number; active: boolean }>({ x: 0, y: 0, active: false });
 
   const mapRef = useRef<ClashArenaMap | null>(null);
   if (!mapRef.current) mapRef.current = createClashArenaMap();
@@ -297,6 +304,11 @@ export function ClashArenaView({
     shotsFired: 0,
     crouching: false,
     ads: false,
+    ammoInMag: 30,
+    magSize: 30,
+    reloading: false,
+    reloadPct: 0,
+    sprinting: false,
     pushCooldown: 0,
     inPushRange: false,
     remoteCount: 0,
@@ -385,6 +397,7 @@ export function ClashArenaView({
     crouch: false,
     ads: false,
     fire: false,
+    runKey: false,
   });
   const edgesRef = useRef({
     jumpPressed: false,
@@ -393,8 +406,17 @@ export function ClashArenaView({
     pushPressed: false,
     icePressed: false,
     firePressed: false,
+    reloadPressed: false,
   });
   const joyVecRef = useRef({ x: 0, y: 0 });
+  const sprintToggleRef = useRef(false);
+  const ammoRef = useRef<Record<WeaponId, number>>(
+    Object.fromEntries(WEAPON_LIST.map((w) => [w.id, w.magSize])) as Record<WeaponId, number>
+  );
+  const reloadUntilRef = useRef(0);
+  const reloadForRef = useRef<WeaponId>('ak47');
+  const platesWrapRef = useRef<HTMLDivElement | null>(null);
+  const killBannerTimerRef = useRef<number | null>(null);
   const joyPointerIdRef = useRef<number | null>(null);
   const joyOriginRef = useRef({ x: 0, y: 0 });
   const lookPointerIdRef = useRef<number | null>(null);
@@ -448,10 +470,20 @@ export function ClashArenaView({
     }
   }, [squad.arenaScoreboard, squad.memberId]);
 
+  const startReload = useCallback((w: WeaponId) => {
+    if (reloadUntilRef.current > 0) return;
+    const def = getWeaponById(w);
+    if (ammoRef.current[w] >= def.magSize) return;
+    reloadForRef.current = w;
+    reloadUntilRef.current = performance.now() + def.reloadTimeSec * 1000;
+    zanqaAudio.reloadStart();
+  }, []);
+
   const switchWeapon = useCallback((w: WeaponId) => {
     const p = playerRef.current;
     if (!p || p.weapon === w) return;
     p.weapon = w;
+    reloadUntilRef.current = 0;
     localWeaponSwapRef.current?.(w);
     squadRef.current.sendArenaWeapon(w);
     zanqaAudio.weaponSwitch();
@@ -462,6 +494,8 @@ export function ClashArenaView({
     const p = playerRef.current;
     const map = mapRef.current;
     if (!p || !map) return;
+    for (const wd of WEAPON_LIST) ammoRef.current[wd.id] = wd.magSize;
+    reloadUntilRef.current = 0;
     const enemies: Array<{ x: number; z: number; alive?: boolean }> = [];
     for (const pkt of squadRef.current.remoteStatesRef.current.values()) {
       if (p.team === 'ffa' || pkt.team !== p.team) {
@@ -608,6 +642,11 @@ export function ClashArenaView({
             ...prev,
           ].slice(0, 3)
         );
+        if (evt.attackerId === (squadRef.current.memberId ?? '')) {
+          if (killBannerTimerRef.current) window.clearTimeout(killBannerTimerRef.current);
+          setKillBanner({ text: evt.headshot ? 'HEADSHOT KILL!' : 'KILL!', id: Date.now() });
+          killBannerTimerRef.current = window.setTimeout(() => setKillBanner(null), 1500);
+        }
       }
     };
 
@@ -676,7 +715,9 @@ export function ClashArenaView({
           heldRef.current.jump = true;
         } else if (action === 'crouch') heldRef.current.crouch = true;
         else if (action === 'ads') heldRef.current.ads = !heldRef.current.ads;
+        else if (action === 'run') heldRef.current.runKey = true;
         else if (action === 'dash') edgesRef.current.dashPressed = true;
+        else if (action === 'reload') edgesRef.current.reloadPressed = true;
         else if (action === 'push') edgesRef.current.pushPressed = true;
         else if (action === 'ice') edgesRef.current.icePressed = true;
         else if (action === 'weapon1') switchWeapon('ak47');
@@ -703,6 +744,7 @@ export function ClashArenaView({
           heldRef.current.jump = false;
           edgesRef.current.jumpReleased = true;
         } else if (action === 'crouch') heldRef.current.crouch = false;
+        else if (action === 'run') heldRef.current.runKey = false;
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -882,6 +924,87 @@ export function ClashArenaView({
     // Remote players map
     const remoteRigs = new Map<string, RemoteCombatEntry>();
 
+    // DOM nameplates (name + HP bar) projected over remote players each frame.
+    const plateEls = new Map<
+      string,
+      { root: HTMLDivElement; nameEl: HTMLSpanElement; barEl: HTMLDivElement; lastName: string; lastHp: number; lastColor: string }
+    >();
+    const _plateV = new THREE.Vector3();
+    const updateNameplates = () => {
+      const wrapEl = platesWrapRef.current;
+      const pl = playerRef.current;
+      if (!wrapEl || !pl || wrapEl.style.display === 'none') return;
+      const sb = squadRef.current.arenaScoreboard;
+      const sbById = new Map<string, { name: string; hp: number; alive: boolean; team: string }>();
+      sb?.players.forEach((p) => sbById.set(p.memberId, p));
+      const shellW = Math.max(1, mount.clientWidth);
+      const shellH = Math.max(1, mount.clientHeight);
+      const seen = new Set<string>();
+      for (const [id, st] of remoteInterpRef.current) {
+        const pkt = squadRef.current.remoteStatesRef.current.get(id);
+        if (!pkt) continue;
+        seen.add(id);
+        const sbp = sbById.get(id);
+        const name = sbp?.name || pkt.name || 'Player';
+        const hp = Math.max(0, Math.min(CLASH_PLAYER_MAX_HP, sbp?.hp ?? CLASH_PLAYER_MAX_HP));
+        const alive = pkt.alive !== false && sbp?.alive !== false;
+        const enemy = pl.team === 'ffa' || pkt.team === 'ffa' || pkt.team !== pl.team;
+        const color = st.knockedDown ? '#f59e0b' : enemy ? '#f43f5e' : '#38bdf8';
+        let rec = plateEls.get(id);
+        if (!rec) {
+          const root = document.createElement('div');
+          root.className = 'absolute left-0 top-0 flex-col items-center gap-[2px] pointer-events-none will-change-transform';
+          root.style.display = 'none';
+          const nameEl = document.createElement('span');
+          nameEl.className = 'text-[10px] font-bold leading-tight text-white whitespace-nowrap drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]';
+          const barWrap = document.createElement('div');
+          barWrap.className = 'w-14 h-[6px] rounded-full bg-black/55 border border-white/30 overflow-hidden';
+          const barEl = document.createElement('div');
+          barEl.className = 'h-full transition-[width] duration-150';
+          barWrap.appendChild(barEl);
+          root.appendChild(nameEl);
+          root.appendChild(barWrap);
+          wrapEl.appendChild(root);
+          rec = { root, nameEl, barEl, lastName: '', lastHp: -1, lastColor: '' };
+          plateEls.set(id, rec);
+        }
+        if (name !== rec.lastName) {
+          rec.nameEl.textContent = name.slice(0, 16);
+          rec.lastName = name;
+        }
+        const hpInt = Math.round(hp);
+        if (hpInt !== rec.lastHp) {
+          rec.barEl.style.width = `${(hp / CLASH_PLAYER_MAX_HP) * 100}%`;
+          rec.lastHp = hpInt;
+        }
+        if (color !== rec.lastColor) {
+          rec.barEl.style.backgroundColor = color;
+          rec.lastColor = color;
+        }
+        const dx = st.x - pl.x;
+        const dz = st.z - pl.z;
+        if (!alive || dx * dx + dz * dz > 3600) {
+          rec.root.style.display = 'none';
+          continue;
+        }
+        _plateV.set(st.x, st.y + (pkt.crouching ? 1.5 : 2.12), st.z).project(camera);
+        if (_plateV.z > 1 || _plateV.z < -1 || _plateV.x < -1.08 || _plateV.x > 1.08 || _plateV.y < -1.08 || _plateV.y > 1.08) {
+          rec.root.style.display = 'none';
+          continue;
+        }
+        rec.root.style.display = 'flex';
+        const px = ((_plateV.x + 1) / 2) * shellW;
+        const py = ((1 - _plateV.y) / 2) * shellH;
+        rec.root.style.transform = `translate(-50%, -100%) translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
+      }
+      for (const [id, rec] of plateEls) {
+        if (!seen.has(id)) {
+          rec.root.remove();
+          plateEls.delete(id);
+        }
+      }
+    };
+
     // Dynamic tracer beam pool
     const tracers: TracerBeam[] = [];
     const spawnTracer = (
@@ -1001,6 +1124,7 @@ export function ClashArenaView({
           fireHeld: heldRef.current.fire,
           fromAnalog: usingJoy,
           analogMag: usingJoy ? Math.min(1, joyMag) : undefined,
+          sprintHeld: sprintToggleRef.current || heldRef.current.runKey,
         };
         edgesRef.current.jumpPressed = false;
         edgesRef.current.jumpReleased = false;
@@ -1069,7 +1193,18 @@ export function ClashArenaView({
           }
         }
 
-        // Infinite-ammo rapid fire (hold left-click / Fire button, or quick single tap)
+        // Magazine reload: finish when the timer elapses; manual reload edge (R key / tap ammo)
+        if (reloadUntilRef.current > 0 && performance.now() >= reloadUntilRef.current) {
+          ammoRef.current[reloadForRef.current] = getWeaponById(reloadForRef.current).magSize;
+          reloadUntilRef.current = 0;
+          zanqaAudio.reloadDone();
+        }
+        if (edgesRef.current.reloadPressed) {
+          edgesRef.current.reloadPressed = false;
+          if (p.alive && p.knockdownTimer <= 0) startReload(p.weapon);
+        }
+
+        // Rapid fire (hold left-click / Fire button, or quick single tap)
         // Aim-assist climb (chest -> head) decays when not firing
         if (!heldRef.current.fire && !edgesRef.current.firePressed) {
           assistRiseRef.current = Math.max(0, assistRiseRef.current - dt * 2.2);
@@ -1080,6 +1215,13 @@ export function ClashArenaView({
         if (p.alive && wantsFire && p.fireCooldown <= 0 && p.knockdownTimer <= 0) {
           edgesRef.current.firePressed = false;
           const wDef = getWeaponById(p.weapon);
+          if (reloadUntilRef.current > 0) {
+            // Reloading: swallow the trigger, firing resumes when the mag is in.
+          } else if (ammoRef.current[p.weapon] <= 0) {
+            zanqaAudio.emptyClick();
+            startReload(p.weapon);
+          } else {
+          ammoRef.current[p.weapon] -= 1;
           p.fireCooldown = wDef.fireIntervalSec;
           p.shootAnimTimer = 0.14;
           p.shotsFired += 1;
@@ -1191,6 +1333,7 @@ export function ClashArenaView({
             hitPlayerId: shot.hitPlayerId,
             headshot: shot.headshot,
           });
+          }
         }
       }
 
@@ -1253,7 +1396,7 @@ export function ClashArenaView({
           const teamHex = pkt.team === 'A' ? '#38bdf8' : pkt.team === 'B' ? '#f43f5e' : '#f59e0b';
           const nameLabel = pkt.name || 'Player';
           const label = buildRunnerNameLabel(nameLabel, teamHex);
-          rig.group.add(label.sprite);
+          label.sprite.visible = false; // DOM nameplate (name + HP) replaces the 3D sprite
           const wId: WeaponId = pkt.weapon || 'ak47';
           const wm = buildWeaponMesh(wId);
           rig.weaponPivot.add(wm.group);
@@ -1302,7 +1445,7 @@ export function ClashArenaView({
             runCycle: interp.runCycle,
             wallSlideSide: 0,
             vaultTimer: 0,
-            dashTimer: 0,
+            dashTimer: interp.animState === 'dash' ? 0.17 : 0,
             rollTimer: 0,
             scaleX: 1,
             scaleY: 1,
@@ -1483,6 +1626,7 @@ export function ClashArenaView({
         camera.lookAt(camRes.lookX, camRes.lookY, camRes.lookZ);
       }
 
+      updateNameplates();
       renderer.render(scene, camera);
 
       // Throttled HUD sync (~15Hz) so React stays silky smooth
@@ -1510,6 +1654,14 @@ export function ClashArenaView({
           shotsFired: p.shotsFired,
           crouching: p.crouching,
           ads: p.ads,
+          ammoInMag: ammoRef.current[p.weapon],
+          magSize: getWeaponById(p.weapon).magSize,
+          reloading: reloadUntilRef.current > 0,
+          reloadPct:
+            reloadUntilRef.current > 0
+              ? Math.max(0, Math.min(1, 1 - (reloadUntilRef.current - performance.now()) / (getWeaponById(reloadForRef.current).reloadTimeSec * 1000)))
+              : 0,
+          sprinting: Math.hypot(p.vx, p.vz) > 8.6 && p.onGround && !p.crouching,
           pushCooldown: p.pushCooldown,
           inPushRange: Boolean(pushMatch),
           remoteCount: liveRemoteIds.size,
@@ -1571,13 +1723,51 @@ export function ClashArenaView({
         tr.line.geometry.dispose();
         tr.mat.dispose();
       }
+      plateEls.forEach((rec) => rec.root.remove());
+      plateEls.clear();
       renderer.dispose();
       if (renderer.domElement.parentNode === mount) mount.removeChild(renderer.domElement);
     };
   }, [selectedCharacter, graphics.quality, graphics.fpsCap, initialWeapon, effectiveFormat, respawnLocalPlayer]);
 
+  // Map a screen point to landscape-shell pixel coords (about the center),
+  // used to anchor the floating joystick where the thumb lands.
+  const mapPointToShell = (cx: number, cy: number) => {
+    const vp = viewportRef.current;
+    const shellW = vp?.clientWidth || window.innerHeight;
+    const shellH = vp?.clientHeight || window.innerWidth;
+    const off = mapScreenDeltaToLandscape(cx - window.innerWidth / 2, cy - window.innerHeight / 2);
+    return {
+      x: Math.max(44, Math.min(shellW - 44, shellW / 2 + off.dx)),
+      y: Math.max(44, Math.min(shellH - 44, shellH / 2 + off.dy)),
+    };
+  };
+
   // Camera drag-to-look (mouse or touch anywhere outside controls)
   const handleLookDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    // Floating joystick: a touch on the left part of the screen plants the
+    // movement stick at the thumb instead of starting a look drag.
+    const shellPoint = mapPointToShell(e.clientX, e.clientY);
+    const shellW = viewportRef.current?.clientWidth || window.innerHeight;
+    if (
+      hudLayoutRef.current.joyMode === 'floating' &&
+      !editingHud &&
+      e.pointerType !== 'mouse' &&
+      shellPoint.x < shellW * 0.46
+    ) {
+      if (joyPointerIdRef.current !== null) return;
+      joyPointerIdRef.current = e.pointerId;
+      joyOriginRef.current = { x: e.clientX, y: e.clientY };
+      const base = shellPoint;
+      setJoyBase({ x: base.x, y: base.y, active: true });
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if capture unsupported
+      }
+      updateJoy(e.clientX, e.clientY);
+      return;
+    }
     if (e.pointerType === 'mouse' && e.button === 0 && !editingHud) {
       requestLock(e.currentTarget);
     }
@@ -1596,6 +1786,10 @@ export function ClashArenaView({
   };
 
   const handleLookMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (joyPointerIdRef.current === e.pointerId) {
+      updateJoy(e.clientX, e.clientY);
+      return;
+    }
     if (document.pointerLockElement) return;
     if (lookPointerIdRef.current !== e.pointerId) return;
     if (editingHud) return;
@@ -1610,6 +1804,13 @@ export function ClashArenaView({
   };
 
   const handleLookEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (joyPointerIdRef.current === e.pointerId) {
+      joyPointerIdRef.current = null;
+      joyVecRef.current = { x: 0, y: 0 };
+      setJoyKnob({ x: 0, y: 0, active: false });
+      setJoyBase((b) => ({ ...b, active: false }));
+      return;
+    }
     if (e.button === 2) {
       heldRef.current.ads = false;
       return;
@@ -1800,13 +2001,16 @@ export function ClashArenaView({
     heldRef.current.fire = false;
     heldRef.current.jump = false;
     joyVecRef.current = { x: 0, y: 0 };
+    joyPointerIdRef.current = null;
     setJoyKnob({ x: 0, y: 0, active: false });
+    setJoyBase((b) => ({ ...b, active: false }));
   }, []);
 
   const activeWeaponDef = getWeaponById(hud.weapon);
   const maxPlayers = getMaxPlayersForFormat(effectiveFormat);
   const hpPct = Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100));
   const pushReady = hud.pushCooldown <= 0.02;
+  const joyFloating = hudLayout.joyMode === 'floating' && !editingHud;
 
   return (
     <LandscapeGuard>
@@ -1816,7 +2020,7 @@ export function ClashArenaView({
         data-testid="clash-viewport"
         data-weapon={hud.weapon}
         data-hp={String(Math.round(hud.hp))}
-        data-ammo="infinite"
+        data-ammo={String(hud.ammoInMag)}
         data-format={effectiveFormat}
         data-player-x={hud.px.toFixed(2)}
         data-player-y={hud.py.toFixed(2)}
@@ -1840,6 +2044,14 @@ export function ClashArenaView({
           onPointerCancel={handleLookEnd}
         />
 
+        {/* DOM nameplates above remote players (name + HP), projected each frame */}
+        <div
+          ref={platesWrapRef}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 overflow-hidden z-[15]"
+          style={{ display: editingHud ? 'none' : 'block' }}
+        />
+
         {/* Subtle damage vignette flash */}
         {hud.damageFlash && (
           <div
@@ -1848,6 +2060,15 @@ export function ClashArenaView({
             style={{
               boxShadow: 'inset 0 0 90px rgba(244,63,94,0.68)',
             }}
+          />
+        )}
+
+        {/* Low-HP warning vignette (persistent while health is critical) */}
+        {hud.alive && !paused && !editingHud && hpPct <= 35 && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-20 animate-pulse"
+            style={{ boxShadow: `inset 0 0 120px rgba(220,38,38,${(0.35 + ((35 - hpPct) / 35) * 0.45).toFixed(2)})` }}
           />
         )}
 
@@ -1869,7 +2090,7 @@ export function ClashArenaView({
         <div className="pointer-events-none fixed bottom-3 left-1/2 z-20 -translate-x-1/2 rounded-full border border-white/15 bg-black/55 px-3.5 py-1.5 text-[10px] font-bold tracking-wider text-white/85 backdrop-blur-sm whitespace-nowrap">
           {pointerLocked
             ? 'MOUSE AIM LOCKED · ESC TO RELEASE'
-            : `PC · CLICK VIEW OR PRESS ${formatKeyCode(keybinds.mouseLock)}: MOUSE AIM · WASD MOVE · CLICK FIRE · RIGHT-CLICK AIM · ${formatKeyCode(keybinds.jump)} JUMP · ${formatKeyCode(keybinds.dash)} DASH · ${formatKeyCode(keybinds.ice)} ICE WALL · ${formatKeyCode(keybinds.pause)} MENU`}
+            : `PC · CLICK VIEW OR PRESS ${formatKeyCode(keybinds.mouseLock)}: MOUSE AIM · WASD MOVE · CLICK FIRE · RIGHT-CLICK AIM · ${formatKeyCode(keybinds.jump)} JUMP · ${formatKeyCode(keybinds.dash)} DASH · ${formatKeyCode(keybinds.ice)} ICE WALL · ${formatKeyCode(keybinds.run)} RUN · ${formatKeyCode(keybinds.reload)} RELOAD · ${formatKeyCode(keybinds.pause)} MENU`}
         </div>
       )}
 
@@ -2115,12 +2336,29 @@ export function ClashArenaView({
                 }}
               />
             </div>
-            <span className="font-mono-tabular text-[11px] font-bold text-[var(--color-sunset-gold)]">
-              ∞
-            </span>
+            <button
+              type="button"
+              aria-label="Reload weapon"
+              title={`Reload (${formatKeyCode(keybinds.reload)})`}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!editingHud) edgesRef.current.reloadPressed = true;
+              }}
+              className="font-mono-tabular text-base font-black leading-none px-0.5"
+              style={{ color: hud.reloading ? '#f59e0b' : hud.ammoInMag === 0 ? '#f43f5e' : hud.ammoInMag <= 6 ? '#fbbf24' : '#ffffff' }}
+            >
+              {hud.reloading ? '···' : hud.ammoInMag}
+            </button>
+            <span className="text-[10px] font-mono-tabular text-[var(--color-sand-muted)]">/ ∞</span>
           </div>
 
-          {/* Weapon Slots (AK-47 / UMP / MP40 — Infinite Ammo) */}
+          {hud.reloading && (
+            <div className="w-full min-w-[168px] h-1.5 rounded-full bg-white/15 overflow-hidden" aria-hidden="true">
+              <div className="h-full bg-[#f59e0b] transition-[width] duration-75" style={{ width: `${hud.reloadPct * 100}%` }} />
+            </div>
+          )}
+
+          {/* Weapon Slots (AK-47 / UMP / MP40) */}
           <div className={`flex items-center gap-1.5 ${editingHud ? 'pointer-events-none' : ''}`} role="group" aria-label="Select weapon">
             {WEAPON_LIST.map((w, idx) => {
               const active = hud.weapon === w.id;
@@ -2144,7 +2382,7 @@ export function ClashArenaView({
                     className="text-[10px] font-mono-tabular font-bold"
                     style={{ color: active ? activeWeaponDef.accentHex : undefined }}
                   >
-                    ∞
+                    {active ? hud.ammoInMag : w.magSize}
                   </span>
                 </button>
               );
@@ -2155,12 +2393,12 @@ export function ClashArenaView({
         {/* Customizable Virtual 360° Movement Joystick */}
         <div
           data-testid="clash-joystick"
-          style={getControlStyle('joystick')}
+          style={joyFloating ? (joyBase.active ? { left: `${joyBase.x}px`, top: `${joyBase.y}px`, transform: 'translate(-50%, -50%)', opacity: hudLayout.controls.joystick.opacity, zIndex: 30 } : { display: 'none' }) : getControlStyle('joystick')}
           onPointerDown={handleJoyDown}
           onPointerMove={handleJoyMove}
           onPointerUp={handleJoyEnd}
           onPointerCancel={handleJoyEnd}
-          className={`pointer-events-auto absolute w-28 h-28 sm:w-32 sm:h-32 rounded-full hud-surface border border-white/22 flex items-center justify-center touch-none ${getEditRingClass('joystick')}`}
+          className={`${joyFloating ? 'pointer-events-none' : 'pointer-events-auto'} absolute w-28 h-28 sm:w-32 sm:h-32 rounded-full hud-surface border border-white/22 flex items-center justify-center touch-none ${getEditRingClass('joystick')}`}
         >
           {editingHud && (
             <span className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-[#0f0a1c]/90 border border-white/20 text-[8px] font-mono-tabular uppercase tracking-wider text-[var(--color-neon-cyan)]">
@@ -2213,6 +2451,42 @@ export function ClashArenaView({
             <path d="M11.5 11.5 9.5 16 5.5 19" />
             <path d="m11.5 11.5 3.8 2.2L14 19.5" />
           </svg>
+        </button>
+
+        {/* RUN toggle (جرا) */}
+        <button
+          type="button"
+          data-testid="clash-run"
+          aria-label="Run toggle"
+          style={getControlStyle('run')}
+          onPointerDown={(e) => {
+            if (editingHud) {
+              handleHudDragStart('run', e);
+              return;
+            }
+            e.stopPropagation();
+            sprintToggleRef.current = !sprintToggleRef.current;
+          }}
+          onPointerMove={handleHudDragMove}
+          onPointerUp={handleHudDragEnd}
+          onPointerCancel={handleHudDragEnd}
+          className={`pointer-events-auto absolute w-11 h-11 sm:w-12 sm:h-12 rounded-full border flex flex-col items-center justify-center active:scale-95 shadow-lg touch-none transition-colors ${
+            hud.sprinting && !editingHud
+              ? 'bg-[#f97316] border-white text-white shadow-[0_0_16px_rgba(249,115,22,0.8)]'
+              : 'hud-surface border-[#f97316]/55 text-[#fdba74]'
+          } ${getEditRingClass('run')}`}
+        >
+          {editingHud && (
+            <span className="pointer-events-none absolute -top-4 left-1/2 -translate-x-1/2 px-1 py-0.5 rounded bg-[#0f0a1c]/90 border border-white/20 text-[7px] font-mono-tabular uppercase text-[var(--color-neon-cyan)]">
+              {CLASH_HUD_LABELS.run}
+            </span>
+          )}
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="m3 5 6 7-6 7" />
+            <path d="m11 5 6 7-6 7" />
+            <path d="m19 5 3 3.5" opacity="0.45" />
+          </svg>
+          <span className="text-[7px] font-display font-extrabold tracking-wider leading-none mt-0.5">RUN</span>
         </button>
 
         {/* JUMP (تنقاز) */}
@@ -2460,6 +2734,13 @@ export function ClashArenaView({
         {editingHud && (
           <ClashHudEditorPanel
             layout={hudLayout}
+            onJoyModeChange={(mode) => {
+              setHudLayout((prev) => {
+                const next = { ...prev, joyMode: mode };
+                saveClashHudLayout(next);
+                return next;
+              });
+            }}
             selectedControl={selectedHudCtrl}
             onSelectControl={setSelectedHudCtrl}
             onUpdateControl={(patch) => {
@@ -2499,6 +2780,7 @@ export function ClashArenaView({
                 ...base,
                 lookSens: hudLayoutRef.current.lookSens,
                 adsSens: hudLayoutRef.current.adsSens,
+                joyMode: hudLayoutRef.current.joyMode,
               };
               setHudLayout(next);
               saveClashHudLayout(next);
@@ -2519,8 +2801,9 @@ export function ClashArenaView({
             }}
             onResetAll={() => {
               const def = createClashHudPreset('classic');
-              setHudLayout(def);
-              saveClashHudLayout(def);
+              const next: ClashHudLayoutState = { ...def, joyMode: hudLayoutRef.current.joyMode };
+              setHudLayout(next);
+              saveClashHudLayout(next);
             }}
             onSaveAndClose={() => {
               saveClashHudLayout(hudLayoutRef.current);
@@ -2534,6 +2817,19 @@ export function ClashArenaView({
           <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-40 rounded-xl bg-[#160f28]/90 border border-[var(--color-sunset-gold)]/60 px-4 py-1.5 shadow-xl text-center">
             <p className="font-display text-lg font-black tracking-wide text-[var(--color-sunset-gold)] uppercase">
               {roundBanner}
+            </p>
+          </div>
+        )}
+
+        {/* Kill banner (my eliminations) */}
+        {killBanner && !editingHud && (
+          <div
+            key={killBanner.id}
+            aria-hidden="true"
+            className="pointer-events-none absolute top-[16%] left-1/2 z-40 text-center [animation:zanqa-kill-pop_0.35s_ease-out_both]"
+          >
+            <p className="font-display text-3xl sm:text-4xl font-black tracking-wide text-[var(--color-sunset-gold)] drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)] uppercase whitespace-nowrap">
+              {killBanner.text}
             </p>
           </div>
         )}

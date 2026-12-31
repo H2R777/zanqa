@@ -79,3 +79,15 @@ test('clampClashControlConfig rounds cleanly without mutating fallback', () => {
   assert.equal(res.scale, 1.23);
   assert.equal(fb.xPct, 20);
 });
+
+test('sanitize fills run control and joyMode defaults for older saves', () => {
+  const dflt = sanitizeClashHudLayout(null);
+  assert.equal(dflt.joyMode, 'floating');
+  assert.ok(dflt.controls.run);
+  assert.equal(sanitizeClashHudLayout({ joyMode: 'fixed' }).joyMode, 'fixed');
+  assert.equal(sanitizeClashHudLayout({ joyMode: 'spinning' }).joyMode, 'floating');
+  for (const preset of ['classic', 'claw3', 'leftHand'] as const) {
+    assert.ok(createClashHudPreset(preset).controls.run, `${preset} has a run control`);
+    assert.equal(createClashHudPreset(preset).joyMode, 'floating');
+  }
+});

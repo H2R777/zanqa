@@ -175,6 +175,23 @@ class ZanqaAudio {
     }
   }
 
+  /** Dry-fire click when the magazine is empty. */
+  emptyClick(): void {
+    this.playTone(1900, 1400, 0.04, 'square', 0.07);
+  }
+
+  /** Magazine out clicks at reload start. */
+  reloadStart(): void {
+    this.playNoiseBurst(0.05, 2100, 0.1);
+    setTimeout(() => this.playNoiseBurst(0.05, 1600, 0.09), 90);
+  }
+
+  /** Magazine seated clack when the reload finishes. */
+  reloadDone(): void {
+    this.playNoiseBurst(0.06, 1200, 0.12);
+    this.playTone(320, 180, 0.05, 'square', 0.06);
+  }
+
   hitMarker(headshot = false): void {
     if (headshot) {
       this.playTone(1380, 920, 0.09, 'triangle', 0.14);

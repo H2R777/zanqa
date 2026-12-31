@@ -229,6 +229,8 @@ export interface WeaponDef {
   damage: number;
   headshotDamage: number;
   fireIntervalSec: number;
+  magSize: number;
+  reloadTimeSec: number;
   range: number;
   spreadRad: number;
   adsSpreadRad: number;
@@ -247,6 +249,8 @@ export const WEAPON_LIST: WeaponDef[] = [
     damage: 34,
     headshotDamage: 62,
     fireIntervalSec: 0.135,
+    magSize: 30,
+    reloadTimeSec: 1.6,
     range: 64,
     spreadRad: 0.022,
     adsSpreadRad: 0.008,
@@ -263,6 +267,8 @@ export const WEAPON_LIST: WeaponDef[] = [
     damage: 24,
     headshotDamage: 44,
     fireIntervalSec: 0.095,
+    magSize: 36,
+    reloadTimeSec: 1.4,
     range: 46,
     spreadRad: 0.026,
     adsSpreadRad: 0.011,
@@ -279,6 +285,8 @@ export const WEAPON_LIST: WeaponDef[] = [
     damage: 19,
     headshotDamage: 35,
     fireIntervalSec: 0.068,
+    magSize: 32,
+    reloadTimeSec: 1.2,
     range: 36,
     spreadRad: 0.036,
     adsSpreadRad: 0.016,

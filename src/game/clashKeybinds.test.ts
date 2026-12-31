@@ -4,6 +4,7 @@ import {
   DEFAULT_CLASH_KEYBINDS,
   actionForEventCode,
   bindClashAction,
+  codeMatches,
   formatKeyCode,
   sanitizeClashKeybinds,
 } from './clashKeybinds';
@@ -36,9 +37,12 @@ describe('Clash keybinds (PC)', () => {
     assert.equal(actionForEventCode(next, 'KeyG'), 'push');
   });
 
-  it('left/right shift both trigger the shift-bound action', () => {
-    assert.equal(actionForEventCode(DEFAULT_CLASH_KEYBINDS, 'ShiftRight'), 'dash');
+  it('left shift dashes and right shift sprints by default', () => {
     assert.equal(actionForEventCode(DEFAULT_CLASH_KEYBINDS, 'ShiftLeft'), 'dash');
+    assert.equal(actionForEventCode(DEFAULT_CLASH_KEYBINDS, 'ShiftRight'), 'run');
+    // A lone ShiftLeft binding still matches either Shift key.
+    assert.equal(codeMatches('ShiftLeft', 'ShiftRight'), true);
+    assert.equal(codeMatches('ShiftRight', 'ShiftLeft'), false);
   });
 
   it('sanitize merges defaults, rejects reserved codes and resolves duplicates by swap', () => {

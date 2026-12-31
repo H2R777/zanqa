@@ -368,7 +368,7 @@ describe('Clash Shoot Arena', () => {
       adsHeld: false,
       fireHeld: false,
     };
-    const runSpeed = (extra: Partial<typeof baseInput> & { fromAnalog?: boolean; analogMag?: number }) => {
+    const runSpeed = (extra: Partial<typeof baseInput> & { fromAnalog?: boolean; analogMag?: number; sprintHeld?: boolean }) => {
       const p = createClashPlayer({ id: 's', team: 'A', x: 0, y: 0, z: 0, yaw: Math.PI / 2 }, 'A', 'ak47');
       for (let i = 0; i < 40; i++) stepClashPlayer(p, { ...baseInput, ...extra }, emptyMap, 0.04);
       return Math.hypot(p.vx, p.vz);
@@ -381,5 +381,12 @@ describe('Clash Shoot Arena', () => {
     assert.ok(keyboard > CLASH_MOVE_SPEED * 0.8 && keyboard < CLASH_MOVE_SPEED * 1.05, `keyboard=${keyboard}`);
     assert.ok(analogWalk > 1.8 && analogWalk < keyboard * 0.6, `analog walk=${analogWalk}`);
     assert.ok(analogSprint > keyboard * 1.08, `analog sprint=${analogSprint} vs keyboard=${keyboard}`);
+
+    // Dedicated RUN toggle/key sprints even without the analog stick,
+    // and is cancelled while crouched.
+    const btnSprint = runSpeed({ sprintHeld: true });
+    assert.ok(btnSprint > keyboard * 1.15, `run button sprint=${btnSprint} vs keyboard=${keyboard}`);
+    const crouchSprint = runSpeed({ sprintHeld: true, crouchHeld: true });
+    assert.ok(crouchSprint < keyboard * 0.8, `crouch+sprint=${crouchSprint}`);
   });
 });

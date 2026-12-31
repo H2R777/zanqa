@@ -1,5 +1,6 @@
 export type ClashHudControlId =
   | 'joystick'
+  | 'run'
   | 'fire'
   | 'dash'
   | 'jump'
@@ -31,12 +32,15 @@ export interface ClashHudLayoutState {
   adsSens: number;
   /** Per-control position, size, and opacity */
   controls: Record<ClashHudControlId, ClashHudControlConfig>;
+  /** Movement stick mode: fixed HUD position or floating (appears at touch point). */
+  joyMode: 'fixed' | 'floating';
 }
 
 export const CLASH_HUD_STORAGE_KEY = 'zanqa_clash_hud_v1';
 
 export const CLASH_HUD_CONTROL_IDS: ClashHudControlId[] = [
   'joystick',
+  'run',
   'fire',
   'dash',
   'jump',
@@ -49,6 +53,7 @@ export const CLASH_HUD_CONTROL_IDS: ClashHudControlId[] = [
 
 export const CLASH_HUD_LABELS: Record<ClashHudControlId, string> = {
   joystick: 'Move',
+  run: 'Run',
   fire: 'Fire',
   dash: 'Dash',
   jump: 'Jump',
@@ -71,8 +76,10 @@ export function createClashHudPreset(preset: ClashHudPresetId): ClashHudLayoutSt
       preset: 'claw3',
       lookSens: 1,
       adsSens: 0.9,
+      joyMode: 'floating',
       controls: {
         joystick: { xPct: 11, yPct: 79, scale: 1, opacity: 0.92 },
+        run: { xPct: 21, yPct: 63, scale: 1, opacity: 0.94 },
         fire: { xPct: 10.5, yPct: 33, scale: 1.05, opacity: 0.94 },
         dash: { xPct: 26, yPct: 74, scale: 0.96, opacity: 0.92 },
         jump: { xPct: 92, yPct: 60, scale: 1.08, opacity: 0.95 },
@@ -90,8 +97,10 @@ export function createClashHudPreset(preset: ClashHudPresetId): ClashHudLayoutSt
       preset: 'leftHand',
       lookSens: 1,
       adsSens: 0.9,
+      joyMode: 'floating',
       controls: {
         joystick: { xPct: 90, yPct: 80, scale: 1, opacity: 0.92 },
+        run: { xPct: 79, yPct: 63, scale: 1, opacity: 0.94 },
         fire: { xPct: 14.5, yPct: 82, scale: 1, opacity: 0.96 },
         dash: { xPct: 13.5, yPct: 55, scale: 1, opacity: 0.94 },
         jump: { xPct: 5.5, yPct: 63, scale: 1, opacity: 0.94 },
@@ -109,8 +118,10 @@ export function createClashHudPreset(preset: ClashHudPresetId): ClashHudLayoutSt
     preset: 'classic',
     lookSens: 1,
     adsSens: 0.9,
+    joyMode: 'floating',
     controls: {
       joystick: { xPct: 10, yPct: 81, scale: 1, opacity: 0.92 },
+      run: { xPct: 19, yPct: 66, scale: 1, opacity: 0.94 },
       fire: { xPct: 85.5, yPct: 82, scale: 1, opacity: 0.96 },
       dash: { xPct: 86.5, yPct: 55, scale: 1, opacity: 0.94 },
       jump: { xPct: 94.5, yPct: 63, scale: 1, opacity: 0.94 },
@@ -185,6 +196,7 @@ export function sanitizeClashHudLayout(raw: unknown): ClashHudLayoutState {
     preset,
     lookSens: Math.round(clampNum(obj.lookSens, 0.4, 2.0, defaults.lookSens) * 100) / 100,
     adsSens: Math.round(clampNum(obj.adsSens, 0.3, 1.8, defaults.adsSens) * 100) / 100,
+    joyMode: obj.joyMode === 'fixed' ? 'fixed' : 'floating',
     controls,
   };
 }

@@ -6,11 +6,13 @@
 
 export type ClashActionId =
   | 'jump'
+  | 'run'
   | 'dash'
   | 'crouch'
   | 'ads'
   | 'push'
   | 'ice'
+  | 'reload'
   | 'weapon1'
   | 'weapon2'
   | 'weapon3'
@@ -22,11 +24,13 @@ export type ClashKeybinds = Record<ClashActionId, string>;
 
 export const CLASH_ACTION_IDS: ClashActionId[] = [
   'jump',
+  'run',
   'dash',
   'crouch',
   'ads',
   'push',
   'ice',
+  'reload',
   'weapon1',
   'weapon2',
   'weapon3',
@@ -37,11 +41,13 @@ export const CLASH_ACTION_IDS: ClashActionId[] = [
 
 export const CLASH_ACTION_LABELS: Record<ClashActionId, string> = {
   jump: 'Jump',
-  dash: 'Dash / Run',
+  run: 'Run (Sprint)',
+  dash: 'Dash',
   crouch: 'Crouch',
   ads: 'ADS (Aim)',
   push: 'Push',
   ice: 'Ice Wall',
+  reload: 'Reload',
   weapon1: 'Weapon 1 · AK-47',
   weapon2: 'Weapon 2 · UMP-45',
   weapon3: 'Weapon 3 · MP40',
@@ -52,11 +58,13 @@ export const CLASH_ACTION_LABELS: Record<ClashActionId, string> = {
 
 export const DEFAULT_CLASH_KEYBINDS: ClashKeybinds = {
   jump: 'Space',
+  run: 'ShiftRight',
   dash: 'ShiftLeft',
   crouch: 'KeyC',
   ads: 'KeyQ',
   push: 'KeyF',
   ice: 'KeyG',
+  reload: 'KeyR',
   weapon1: 'Digit1',
   weapon2: 'Digit2',
   weapon3: 'Digit3',
@@ -125,12 +133,13 @@ export function formatKeyCode(code: string): string {
 }
 
 /**
- * True when an event code matches a bound code. Left/right Shift are treated
- * as equivalent so the default dash binding works on both sides of the keyboard.
+ * True when an event code matches a bound code. A ShiftLeft binding matches
+ * either Shift key (default dash ergonomics), while ShiftRight (the default
+ * sprint binding) matches only the right Shift so both actions can coexist.
  */
 export function codeMatches(bound: string, eventCode: string): boolean {
   if (bound === eventCode) return true;
-  if (bound.startsWith('Shift') && eventCode.startsWith('Shift')) return true;
+  if (bound === 'ShiftLeft' && eventCode.startsWith('Shift')) return true;
   return false;
 }
 

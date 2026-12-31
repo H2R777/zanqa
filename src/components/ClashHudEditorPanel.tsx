@@ -16,6 +16,7 @@ interface ClashHudEditorPanelProps {
   onSelectControl: (id: ClashHudControlId) => void;
   onUpdateControl: (patch: Partial<ClashHudControlConfig>) => void;
   onUpdateSensitivity: (patch: { lookSens?: number; adsSens?: number }) => void;
+  onJoyModeChange: (mode: 'fixed' | 'floating') => void;
   onApplyPreset: (preset: ClashHudPresetId) => void;
   onResetSelected: () => void;
   onResetAll: () => void;
@@ -28,6 +29,7 @@ export function ClashHudEditorPanel({
   onSelectControl,
   onUpdateControl,
   onUpdateSensitivity,
+  onJoyModeChange,
   onApplyPreset,
   onResetSelected,
   onResetAll,
@@ -211,6 +213,26 @@ export function ClashHudEditorPanel({
                 className="w-full h-1.5 accent-[#a78bfa]"
               />
             </label>
+          </div>
+
+          {/* Joystick mode: fixed HUD stick vs floating touch-anywhere stick */}
+          <div className="flex items-center justify-center gap-1.5">
+            <span className="text-[9.5px] text-[var(--color-sand-muted)]">Move stick</span>
+            {(['fixed', 'floating'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                data-testid={`hud-joymode-${m}`}
+                onClick={() => onJoyModeChange(m)}
+                className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition-colors whitespace-nowrap ${
+                  layout.joyMode === m
+                    ? 'bg-[var(--color-sunset-gold)] border-[var(--color-sunset-gold)] text-[#160e05]'
+                    : 'bg-[#0f0a1c] border-white/12 text-[var(--color-sand-muted)] hover:text-white'
+                }`}
+              >
+                {m === 'fixed' ? 'Fixed' : 'Floating'}
+              </button>
+            ))}
           </div>
 
           <p className="text-[10px] text-center text-[var(--color-sand-dim)]">
