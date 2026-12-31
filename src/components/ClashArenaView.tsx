@@ -82,13 +82,14 @@ import { GraphicsSettings, getQualityProfile } from '../game3d/graphicsSettings'
 import { createFramePacer, detectSoftwareGl } from '../game3d/glUtils';
 import { createGameTextures, createSkyDome } from '../game3d/textures';
 import {
-  type ExternalCharacterTemplate,
   type RunnerRig,
   animateRunnerRig,
   buildRunnerNameLabel,
   buildRunnerRig,
   createExternalRig,
-  loadExternalCharacter,
+  ensureExternalCharacters,
+  externalGenderForCharacter,
+  getExternalTemplate,
   setRunnerTargetLock,
 } from '../game3d/models';
 import { type BuiltWeaponMesh, buildClashArenaScene, buildWeaponMesh } from '../game3d/arenaModels';
@@ -850,16 +851,15 @@ export function ClashArenaView({
     const arenaScene = buildClashArenaScene(map, textures);
     scene.add(arenaScene.group);
 
-    // Optional external FBX/GLB character (public/assets/models/character.*)
-    // — loaded once; rigs created after it arrives use it, else procedural.
-    let extTemplate: ExternalCharacterTemplate | null = null;
-    void loadExternalCharacter()
-      .then((t) => {
-        extTemplate = t;
-      })
-      .catch(() => {});
-    const makeRig = (chId: CharacterId, withWeapon: boolean) =>
-      extTemplate ? createExternalRig(extTemplate, chId) : buildRunnerRig(chId, withWeapon, textures);
+    // Optional external FBX/GLB characters (character-male/female.glb) —
+    // loaded once per session (the lobby usually warms the cache first);
+    // rigs created after they arrive use them, else procedural.
+    ensureExternalCharacters();
+    const makeRig = (chId: CharacterId, withWeapon: boolean) => {
+      const g = externalGenderForCharacter(chId);
+      const t = getExternalTemplate(g);
+      return t ? createExternalRig(t, chId, g) : buildRunnerRig(chId, withWeapon, textures);
+    };
 
     // Local player rig + held weapon mesh
     const localRig = makeRig(selectedCharacter, true);

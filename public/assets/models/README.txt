@@ -21,3 +21,9 @@ Tips for export (Blender/Mixamo):
   auto-normalized to 1.85m with feet on the ground.
 - The weapon attaches to the bone whose name contains "hand"
   (right hand preferred). Tune offsets in createExternalRig if needed.
+
+Deployed files (merged by agent, Dec 2026):
+  character-male.glb   (Ch44 skin + Idle/Run/Jump/Crouch/Shoot/Death)
+  character-female.glb (Ch47 skin + same clips)
+Both are visible to every player in the lobby and in RoomShot.
+Salma uses the female model; Youssef/Mehdi/Amine use the male model.

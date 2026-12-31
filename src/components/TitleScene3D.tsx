@@ -15,6 +15,9 @@ import {
   buildEchoBeacon,
   buildPlatformMesh,
   buildRunnerRig,
+  createExternalRig,
+  ensureExternalCharacters,
+  getExternalTemplate,
   buildSkylineCluster,
   createCatenaryCable,
 } from '../game3d/models';
@@ -320,12 +323,16 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
     disposables.push(titleGeo, titleMat);
 
     // Proportioned 3D Hero Runner standing closer to camera, in front of "الزنقة"
-    let heroRig: RunnerRig = buildRunnerRig(
-      selectedCharRef.current,
-      true,
-      textures,
-      genderRef.current
-    );
+    // External male/female GLB characters when present (loaded once per
+    // session); procedural rigs otherwise. The tick loop rebuilds rigs
+    // once the templates arrive.
+    ensureExternalCharacters();
+    const makeTitleRig = (chId: CharacterId, withWeapon: boolean, gender: 'male' | 'female'): RunnerRig => {
+      const t = getExternalTemplate(gender);
+      return t ? createExternalRig(t, chId, gender) : buildRunnerRig(chId, withWeapon, textures, gender);
+    };
+
+    let heroRig: RunnerRig = makeTitleRig(selectedCharRef.current, true, genderRef.current);
     heroRig.group.position.set(0.85, 2.42, 7.2);
     heroRig.group.rotation.y = 0;
     heroRig.group.scale.setScalar(1.24);
@@ -421,15 +428,14 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       last = now;
       t += dt;
 
-      if (heroRig.characterId !== selectedCharRef.current || heroRig.gender !== genderRef.current) {
+      if (
+        heroRig.characterId !== selectedCharRef.current ||
+        heroRig.gender !== genderRef.current ||
+        (!heroRig.extMixer && !!getExternalTemplate(genderRef.current))
+      ) {
         scene.remove(heroRig.group);
         heroRig.dispose();
-        heroRig = buildRunnerRig(
-          selectedCharRef.current,
-          true,
-          textures,
-          genderRef.current
-        );
+        heroRig = makeTitleRig(selectedCharRef.current, true, genderRef.current);
         heroRig.group.position.set(0.85, 2.42, 7.2);
         heroRig.group.rotation.y = 0;
         heroRig.group.scale.setScalar(1.24);
@@ -486,8 +492,14 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
               companionRigs.delete(comp.key);
               entry = undefined;
             }
+            if (entry && !entry.rig.extMixer && getExternalTemplate(comp.character === 'salma' ? 'female' : 'male')) {
+              scene.remove(entry.rig.group);
+              entry.rig.dispose();
+              companionRigs.delete(comp.key);
+              entry = undefined;
+            }
             if (!entry) {
-              const rig = buildRunnerRig(comp.character, false, textures, comp.character === 'salma' ? 'female' : 'male');
+              const rig = makeTitleRig(comp.character, false, comp.character === 'salma' ? 'female' : 'male');
               const slot = COMPANION_SLOTS[i % COMPANION_SLOTS.length];
               rig.group.position.set(0.85 + slot[0], 2.42, 7.2 - slot[1]);
               rig.group.rotation.y = 0;

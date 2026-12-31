@@ -2338,9 +2338,11 @@ export function buildArenaSkyline3D(
   return { group, disposables };
 }
 
-// ---------- External FBX / GLB character (optional, drop-in) ----------
-// If public/assets/models/character.glb (preferred) or character.fbx exists,
-// Clash rigs use it with AnimationMixer clips; otherwise procedural rigs run.
+// ---------- External FBX / GLB characters (optional, drop-in) ----------
+// If public/assets/models/character-male.glb / character-female.glb exist
+// (or a universal character.glb/.fbx), rigs use them with AnimationMixer
+// clips; otherwise procedural rigs run. Templates load once per session
+// and are shared by the lobby (TitleScene3D) and RoomShot (ClashArenaView).
 
 export interface ExternalCharacterTemplate {
   root: THREE.Object3D;
@@ -2349,7 +2351,7 @@ export interface ExternalCharacterTemplate {
 
 function normalizeExternalClipName(raw: string): string | null {
   const n = raw.toLowerCase();
-  if (n.includes('death') || n.includes('die') || n.includes('knock')) return 'death';
+  if (n.includes('death') || n.includes('die') || n.includes('dying') || n.includes('knock')) return 'death';
   if (n.includes('crouch')) return 'crouch';
   if (n.includes('jump')) return 'jump';
   if (n.includes('fall')) return 'fall';
@@ -2404,7 +2406,49 @@ export async function loadExternalCharacter(
   }
 }
 
-export function createExternalRig(template: ExternalCharacterTemplate, characterId: CharacterId): RunnerRig {
+export type ExternalGender = 'male' | 'female';
+
+const externalTemplateCache: Record<ExternalGender, ExternalCharacterTemplate | null> = {
+  male: null,
+  female: null,
+};
+let externalLoadPromise: Promise<Record<ExternalGender, ExternalCharacterTemplate | null>> | null = null;
+
+/** Kick off the one-time load of the male/female external templates. */
+export function ensureExternalCharacters(): Promise<Record<ExternalGender, ExternalCharacterTemplate | null>> {
+  if (!externalLoadPromise) {
+    externalLoadPromise = (async () => {
+      const [male, female] = await Promise.all([
+        loadExternalCharacter('/assets/models/character-male').then(
+          (t) => t ?? loadExternalCharacter('/assets/models/character')
+        ),
+        loadExternalCharacter('/assets/models/character-female'),
+      ]);
+      externalTemplateCache.male = male;
+      externalTemplateCache.female = female;
+      return externalTemplateCache;
+    })().catch(() => externalTemplateCache);
+  }
+  return externalLoadPromise;
+}
+
+/** Synchronous access to a loaded template (null while loading / absent). */
+export function getExternalTemplate(gender: ExternalGender): ExternalCharacterTemplate | null {
+  return externalTemplateCache[gender];
+}
+
+export function externalGenderForCharacter(
+  characterId: CharacterId,
+  genderOverride?: ExternalGender
+): ExternalGender {
+  return genderOverride ?? (characterId === 'salma' ? 'female' : 'male');
+}
+
+export function createExternalRig(
+  template: ExternalCharacterTemplate,
+  characterId: CharacterId,
+  gender: ExternalGender = 'male'
+): RunnerRig {
   const root = cloneSkeleton(template.root) as THREE.Group;
   root.traverse((o) => {
     const mesh = o as THREE.Mesh;
@@ -2465,7 +2509,7 @@ export function createExternalRig(template: ExternalCharacterTemplate, character
     auraRing: mkDummy(),
     targetLockRing: mkDummy(),
     characterId,
-    gender: 'male',
+    gender,
     hasWeapon: false,
     animPhase: 0,
     rollProgress: 0,
