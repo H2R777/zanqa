@@ -571,8 +571,9 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       [-4.2, -5.5, 1.2, 6.5], [6.5, -6.5, 1.2, 7.5],
       [1.27, 3.9, 0.85, 4.4], [7.8, 5.16, 0.55, 4.8],
     ];
-    let orbitYawT = 0, orbitPitchT = 0, orbitYaw = 0, orbitPitch = 0;
-    let orbitDragging = false, orbitPointerId = -1, orbitLastX = 0, orbitLastY = 0, orbitCursor = '';
+    let orbitYawT = 0, orbitYaw = 0;
+    let orbitDragging = false, orbitPointerId = -1, orbitLastX = 0, orbitCursor = '';
+    let swayAmt = 1; // smoothed cinematic sway: 0 in solo (rock-steady camera), 1 with companions
     // Listeners live on window because the lobby overlay (lobby-body, z-10)
     // sits above the canvas; drags starting on UI controls/modals are ignored.
     const onOrbitDown = (e: PointerEvent) => {
@@ -582,16 +583,13 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       orbitDragging = true;
       orbitPointerId = e.pointerId;
       orbitLastX = e.clientX;
-      orbitLastY = e.clientY;
     };
+    // Horizontal orbit only: drag left/right to rotate around the hero at a fixed height
     const onOrbitMove = (e: PointerEvent) => {
       if (!orbitDragging || e.pointerId !== orbitPointerId) return;
       const dx = e.clientX - orbitLastX;
-      const dy = e.clientY - orbitLastY;
       orbitLastX = e.clientX;
-      orbitLastY = e.clientY;
       orbitYawT = THREE.MathUtils.clamp(orbitYawT + dx * 0.0045, -0.9, 0.9);
-      orbitPitchT = THREE.MathUtils.clamp(orbitPitchT - dy * 0.0032, -0.22, 0.5);
     };
     const onOrbitEnd = (e: PointerEvent) => {
       if (e.pointerId !== orbitPointerId) return;
@@ -686,13 +684,13 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
         const isPortrait = camera.aspect < 1;
         const camBaseZ = isPortrait ? 16.4 : 11.8;
         const soloOrbit = companionsRef.current.length === 0;
-        if (!soloOrbit) { orbitYawT = 0; orbitPitchT = 0; }
+        if (!soloOrbit) orbitYawT = 0;
         const orbitLerp = 1 - Math.exp(-dt * (orbitDragging ? 18 : 6));
         orbitYaw += (orbitYawT - orbitYaw) * orbitLerp;
-        orbitPitch += (orbitPitchT - orbitPitch) * orbitLerp;
         const desiredCursor = soloOrbit ? (orbitDragging ? 'grabbing' : 'grab') : '';
         if (desiredCursor !== orbitCursor) { orbitCursor = desiredCursor; document.body.style.cursor = desiredCursor; }
-        const swayScale = soloOrbit ? 1 - Math.min(1, Math.abs(orbitYawT) / 0.7) * 0.8 : 1;
+        swayAmt = THREE.MathUtils.damp(swayAmt, soloOrbit ? 0 : 1, 3, dt);
+        const swayScale = swayAmt;
         const baseX = (isPortrait ? 1.3 : 0.95) + Math.sin(t * 0.22) * 0.68 * swayScale;
         const baseY = (isPortrait ? 4.35 : 4.28) + Math.sin(t * 0.3) * 0.14 * swayScale;
         const ox = baseX - ORBIT_PIVOT.x;
@@ -702,9 +700,8 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
         const yawNow = Math.atan2(ox, oz) + orbitYaw;
         // Never dip below deck-top height (3.35 world units) anywhere on the orbit
         const elevFloor = Math.asin(THREE.MathUtils.clamp((3.35 - ORBIT_PIVOT.y) / orbitRadius, -1, 1));
-        const elevNow = Math.max(elevFloor, THREE.MathUtils.clamp(
-          Math.asin(THREE.MathUtils.clamp(oy / orbitRadius, -1, 1)) + orbitPitch, -0.6, 0.9
-        ));
+        const elevNow = Math.max(elevFloor,
+          Math.asin(THREE.MathUtils.clamp(oy / orbitRadius, -1, 1)));
         let camX = ORBIT_PIVOT.x + orbitRadius * Math.cos(elevNow) * Math.sin(yawNow);
         const camY = ORBIT_PIVOT.y + orbitRadius * Math.sin(elevNow);
         let camZ = ORBIT_PIVOT.z + orbitRadius * Math.cos(elevNow) * Math.cos(yawNow);
