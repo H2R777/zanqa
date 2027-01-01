@@ -321,7 +321,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       if (!orbitDragging || e.pointerId !== orbitPointerId) return;
       const dx = e.clientX - orbitLastX;
       orbitLastX = e.clientX;
-      orbitYawT = THREE.MathUtils.clamp(orbitYawT + dx * 0.0045, -12, 12);
+      orbitYawT = THREE.MathUtils.clamp(orbitYawT + dx * 0.011, -12, 12);
     };
     const onOrbitEnd = (e: PointerEvent) => {
       if (e.pointerId !== orbitPointerId) return;
@@ -417,7 +417,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
         const camBaseZ = isPortrait ? 16.4 : 11.8;
         const soloOrbit = companionsRef.current.length === 0;
         if (!soloOrbit) orbitYawT = 0;
-        const orbitLerp = 1 - Math.exp(-dt * (orbitDragging ? 18 : 6));
+        const orbitLerp = 1 - Math.exp(-dt * (orbitDragging ? 30 : 10));
         orbitYaw += (orbitYawT - orbitYaw) * orbitLerp;
         const desiredCursor = soloOrbit ? (orbitDragging ? 'grabbing' : 'grab') : '';
         if (desiredCursor !== orbitCursor) { orbitCursor = desiredCursor; document.body.style.cursor = desiredCursor; }
