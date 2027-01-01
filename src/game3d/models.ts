@@ -770,7 +770,7 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
     else if (st === 'prone') clipKey = 'prone';
     else if (st === 'shoot' || (a.shootTimer ?? 0) > 0) clipKey = a.prone ? 'prone' : 'shoot';
     else if (a.ads && !a.prone && st !== 'crouch' && speedRatio < 0.45) { clipKey = 'shoot'; timeScale = 0.3; }
-    else if (a.heroPose && rig.hasWeapon) { clipKey = 'shoot'; timeScale = 0.35; }
+    else if (a.heroPose && rig.hasWeapon) { clipKey = 'shoot'; timeScale = 0; }
     else if (st === 'crouch') clipKey = 'crouch';
     else if (st === 'jump' || st === 'fall') clipKey = 'jump';
     else if (speedRatio > 0.06) {
@@ -809,6 +809,8 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
         action.setEffectiveTimeScale(timeScale);
         action.play();
         if (prev) rig.extMixer.clipAction(prev).crossFadeTo(action, 0.18, false);
+        // Lobby hero: freeze mid-aim pose so the character stands still holding the weapon two-handed
+        if (a.heroPose && clipKey === 'shoot') action.time = clip.duration * 0.4;
         rig.extCurrent = clipKey;
       } else {
         action.setEffectiveTimeScale(timeScale);
