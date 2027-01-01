@@ -241,6 +241,9 @@ export interface WeaponDef {
   accentHex: string;
 }
 
+// Tuning: laser-accurate infantry weapons — zero spread and zero recoil kick
+// (shots go exactly where the crosshair/aimbot points), with ranges long
+// enough for the big Verdant map. Bot fairness is handled in botAi aim error.
 export const WEAPON_LIST: WeaponDef[] = [
   {
     id: 'ak47',
@@ -252,10 +255,10 @@ export const WEAPON_LIST: WeaponDef[] = [
     fireIntervalSec: 0.135,
     magSize: 30,
     reloadTimeSec: 1.6,
-    range: 64,
-    spreadRad: 0.022,
-    adsSpreadRad: 0.008,
-    recoilKick: 0.024,
+    range: 240,
+    spreadRad: 0,
+    adsSpreadRad: 0,
+    recoilKick: 0,
     moveSpeedMult: 0.94,
     tracerColor: 0xfbbf24,
     accentHex: '#f59e0b',
@@ -270,10 +273,10 @@ export const WEAPON_LIST: WeaponDef[] = [
     fireIntervalSec: 0.095,
     magSize: 36,
     reloadTimeSec: 1.4,
-    range: 46,
-    spreadRad: 0.026,
-    adsSpreadRad: 0.011,
-    recoilKick: 0.014,
+    range: 180,
+    spreadRad: 0,
+    adsSpreadRad: 0,
+    recoilKick: 0,
     moveSpeedMult: 1.04,
     tracerColor: 0x38bdf8,
     accentHex: '#38bdf8',
@@ -288,10 +291,10 @@ export const WEAPON_LIST: WeaponDef[] = [
     fireIntervalSec: 0.068,
     magSize: 32,
     reloadTimeSec: 1.2,
-    range: 36,
-    spreadRad: 0.036,
-    adsSpreadRad: 0.016,
-    recoilKick: 0.011,
+    range: 140,
+    spreadRad: 0,
+    adsSpreadRad: 0,
+    recoilKick: 0,
     moveSpeedMult: 1.08,
     tracerColor: 0xfb7185,
     accentHex: '#f43f5e',

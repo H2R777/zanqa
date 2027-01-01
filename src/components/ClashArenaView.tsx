@@ -1742,7 +1742,7 @@ export function ClashArenaView({
       if (modAimbotRef.current && p.alive && !pausedRef.current && !matchOver) {
         const eye = getEyePosition(p);
         let best: ReturnType<typeof collectModEnemies>[number] | null = null;
-        let bestDist = 180;
+        let bestDist = 300; // head-lock range (Verdant engagements are long-range)
         for (const e of collectModEnemies()) {
           const d = Math.hypot(e.x - p.x, e.z - p.z);
           if (d < bestDist) {

@@ -41,6 +41,9 @@ export interface BotAIState {
   jumpCd: number;
   aimYaw: number;
   aimPitch: number;
+  aimErrYaw: number;
+  aimErrPitch: number;
+  aimErrT: number;
 }
 
 export interface BotWorldView {
@@ -118,6 +121,9 @@ export function createBotAI(seed = 0): BotAIState {
     jumpCd: 0,
     aimYaw: 0,
     aimPitch: 0,
+    aimErrYaw: 0,
+    aimErrPitch: 0,
+    aimErrT: 0,
   };
 }
 
@@ -301,8 +307,16 @@ export function stepBotAI(ai: BotAIState, bot: ClashPlayerState, view: BotWorldV
   const eyeY = bot.y + (bot.prone ? 0.9 : bot.crouching ? 1.1 : 1.5);
   const pitchTo = Math.atan2(-(chestY - eyeY), Math.max(1, dist));
   ai.aimPitch = dampAngle(ai.aimPitch, pitchTo, 5, dt);
-  out.camYaw = ai.aimYaw;
-  out.camPitch = ai.aimPitch;
+  // Weapons are laser-accurate now, so bots get a small human aim error
+  // (re-rolled a few times per second) instead of weapon spread.
+  ai.aimErrT -= dt;
+  if (ai.aimErrT <= 0) {
+    ai.aimErrT = 0.3 + nextRand(ai) * 0.25;
+    ai.aimErrYaw = (nextRand(ai) * 2 - 1) * 0.014;
+    ai.aimErrPitch = (nextRand(ai) * 2 - 1) * 0.009;
+  }
+  out.camYaw = ai.aimYaw + ai.aimErrYaw;
+  out.camPitch = ai.aimPitch + ai.aimErrPitch;
 
   ai.strafeT -= dt;
   if (ai.strafeT <= 0) {
