@@ -259,49 +259,6 @@ class ZanqaAudio {
     this.playTone(330, 660, 0.16, 'sine', 0.08);
   }
 
-  cardDeal(): void {
-    this.playNoiseBurst(0.04, 2400, 0.07);
-    this.playTone(540, 380, 0.045, 'triangle', 0.04);
-  }
-
-  cardSlap(): void {
-    this.playNoiseBurst(0.065, 1300, 0.16);
-    this.playTone(185, 68, 0.07, 'triangle', 0.11);
-  }
-
-  cardCapture(count = 2): void {
-    this.playNoiseBurst(0.055, 1800, 0.14);
-    const base = Math.min(880, 440 + count * 45);
-    this.playTone(base, base * 1.25, 0.09, 'triangle', 0.09);
-  }
-
-  rondaCallout(kind: 'ronda' | 'tringa' | 'missa' | 'este' | 'chain' | 'carta'): void {
-    if (kind === 'tringa') {
-      this.playTone(523.25, 659.25, 0.16, 'triangle', 0.13);
-      setTimeout(() => this.playTone(659.25, 783.99, 0.16, 'triangle', 0.13), 85);
-      setTimeout(() => this.playTone(1046.5, 1318.5, 0.28, 'sine', 0.12), 180);
-    } else if (kind === 'missa' || kind === 'este') {
-      this.playNoiseBurst(0.08, 1600, 0.18);
-      this.playTone(659.25, 987.77, 0.14, 'triangle', 0.13);
-      setTimeout(() => this.playTone(987.77, 1318.5, 0.2, 'sine', 0.1), 90);
-    } else {
-      this.playTone(493.88, 739.99, 0.13, 'triangle', 0.11);
-      setTimeout(() => this.playTone(739.99, 987.77, 0.15, 'sine', 0.09), 75);
-    }
-  }
-
-  rondaWin(won: boolean): void {
-    if (won) {
-      [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
-        setTimeout(() => this.playTone(freq, freq * 1.02, 0.22, 'triangle', 0.11), idx * 90);
-      });
-    } else {
-      [392, 329.63, 261.63].forEach((freq, idx) => {
-        setTimeout(() => this.playTone(freq, freq * 0.96, 0.22, 'sine', 0.09), idx * 120);
-      });
-    }
-  }
-
   coinChime(): void {
     this.playTone(987.77, 1318.5, 0.09, 'sine', 0.09);
     setTimeout(() => this.playTone(1318.5, 1567.98, 0.12, 'sine', 0.08), 55);

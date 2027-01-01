@@ -1,17 +1,10 @@
 import { useState } from 'react';
 import { Maximize2, Minimize2, Volume2, VolumeX, X } from 'lucide-react';
-import {
-  RONDA_RANKS,
-  RONDA_SUITS,
-  RONDA_SUIT_META,
-  createRondaDeck,
-} from '../game/rondaEngine';
 import { type GraphicsSettings } from '../game3d/graphicsSettings';
 import { GraphicsControls } from './GraphicsPopover';
-import { RondaCard } from './RondaCard';
 import { zanqaAudio } from '../game/audio';
 
-export type HubModalKind = null | 'deck' | 'settings';
+export type HubModalKind = null | 'settings';
 
 interface HubSideModalsProps {
   active: HubModalKind;
@@ -23,11 +16,8 @@ interface HubSideModalsProps {
 }
 
 const TITLES: Record<Exclude<HubModalKind, null>, string> = {
-  deck: 'Ronda Deck (40 Cards)',
   settings: 'Settings',
 };
-
-const ALL_CARDS = createRondaDeck();
 
 export function HubSideModals({
   active,
@@ -65,34 +55,6 @@ export function HubSideModals({
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
-          {active === 'deck' && (
-            <div className="space-y-4">
-              {RONDA_SUITS.map((suit) => {
-                const suitCards = ALL_CARDS.filter((c) => c.suit === suit);
-                return (
-                  <div key={suit} className="space-y-2">
-                    <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--color-sand-muted)]">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full"
-                        style={{ backgroundColor: RONDA_SUIT_META[suit].color }}
-                      />
-                      <span>{RONDA_SUIT_META[suit].name}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{RONDA_SUIT_META[suit].darija}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono-tabular">{RONDA_RANKS.length} cards</span>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      {suitCards.map((c) => (
-                        <RondaCard key={c.id} card={c} size="sm" />
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
           {active === 'settings' && (
             <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

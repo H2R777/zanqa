@@ -94,7 +94,6 @@ export interface SquadConnectionState {
   onArenaIceClearRef: MutableRefObject<(() => void) | null>;
   onArenaHitRef: MutableRefObject<((evt: ArenaHitEvent) => void) | null>;
   onArenaRoundRef: MutableRefObject<((evt: ArenaRoundEvent) => void) | null>;
-  onRondaEventRef: MutableRefObject<((evt: Record<string, unknown>) => void) | null>;
   joining: boolean;
   joinStatus: string | null;
   error: string | null;
@@ -179,7 +178,6 @@ export interface SquadConnectionState {
   sendVoiceState: (speakingLevel: number, muted: boolean, character: CharacterId) => void;
   sendEchoCollected: (echoId: string) => void;
   sendMatchReset: () => void;
-  sendRondaEvent: (payload: Record<string, unknown>) => void;
   dropPing: (label: string, x: number, y: number) => void;
   clearError: () => void;
 }
@@ -302,7 +300,6 @@ export function useSquadConnection(): SquadConnectionState {
   const onArenaIceClearRef = useRef<(() => void) | null>(null);
   const hostIceWallsRef = useRef(new Map<string, IceWallBlock>());
   const onArenaRoundRef = useRef<((evt: ArenaRoundEvent) => void) | null>(null);
-  const onRondaEventRef = useRef<((evt: Record<string, unknown>) => void) | null>(null);
   const realtimeChannelRef = useRef<RealtimeChannel | null>(null);
   const relayJoinedRef = useRef(false);
   const relayHandlerRef = useRef<((data: Record<string, unknown>) => void) | null>(null);
@@ -413,7 +410,7 @@ export function useSquadConnection(): SquadConnectionState {
         if (typeof data.levelId === 'string' && data.levelId.length > 0) {
           setRoomLevelId(data.levelId);
         }
-        if (data.gameMode === 'shoot' || data.gameMode === 'parkour' || data.gameMode === 'ronda') {
+        if (data.gameMode === 'shoot' || data.gameMode === 'parkour') {
           setRoomGameMode(data.gameMode);
         }
         if (
@@ -607,16 +604,6 @@ export function useSquadConnection(): SquadConnectionState {
         x: payload.x,
         y: payload.y,
         z: payload.z,
-        _from: uid,
-      };
-    }
-    if (type === 'ronda:event') {
-      return {
-        ...payload,
-        senderId: uid,
-        senderName:
-          typeof payload.senderName === 'string' ? payload.senderName : currentNameRef.current,
-        ts: Date.now(),
         _from: uid,
       };
     }
@@ -1065,11 +1052,6 @@ export function useSquadConnection(): SquadConnectionState {
         return;
       }
 
-      if (data.type === 'ronda:event') {
-        onRondaEventRef.current?.(data);
-        return;
-      }
-
       if (data.type === 'arena:weapon') {
         const wId = String(data.memberId || '');
         const wVal = data.weapon as WeaponId;
@@ -1426,15 +1408,9 @@ export function useSquadConnection(): SquadConnectionState {
       currentNameRef.current = name;
       setJoining(true);
       const mode: GameMode =
-        opts?.gameMode === 'shoot' || opts?.gameMode === 'ronda' ? opts.gameMode : 'parkour';
-      setJoinStatus(
-        mode === 'shoot'
-          ? 'Creating shoot room…'
-          : mode === 'ronda'
-            ? 'Creating RONDA room…'
-            : 'Creating parkour room…'
-      );
-      const fmt: ShootFormat = opts?.shootFormat ?? (mode === 'ronda' ? '2v2' : '4v4');
+        opts?.gameMode === 'shoot' ? 'shoot' : 'parkour';
+      setJoinStatus(mode === 'shoot' ? 'Creating shoot room…' : 'Creating parkour room…');
+      const fmt: ShootFormat = opts?.shootFormat ?? '4v4';
       const targetKills = getShootFormatMeta(fmt).targetKills;
 
       try {
@@ -1502,9 +1478,7 @@ export function useSquadConnection(): SquadConnectionState {
           text:
             mode === 'shoot'
               ? `${name} created ${fmt.toUpperCase()} Roomshot room ${chosenCode}.`
-              : mode === 'ronda'
-                ? `${name} created ${fmt.toUpperCase()} RONDA room ${chosenCode}.`
-                : opts?.isPublic
+              : opts?.isPublic
                   ? `${name} opened a public ${fmt.toUpperCase()} Parkour room (${chosenCode}).`
                   : `${name} created ${fmt.toUpperCase()} Parkour room ${chosenCode}.`,
           kind: 'system',
@@ -1597,7 +1571,7 @@ export function useSquadConnection(): SquadConnectionState {
 
         const existingMemberIds = Array.isArray(data.memberIds) ? data.memberIds : [];
         const roomMode: GameMode =
-          data.gameMode === 'shoot' || data.gameMode === 'ronda' ? data.gameMode : 'parkour';
+          data.gameMode === 'shoot' ? 'shoot' : 'parkour';
         const roomFmt: ShootFormat =
           data.shootFormat === '1v1' ||
           data.shootFormat === '2v2' ||
@@ -1669,7 +1643,7 @@ export function useSquadConnection(): SquadConnectionState {
         saveSessionRoom(code);
         setIsPublicRoom(Boolean(data.isPublic));
         if (typeof data.levelId === 'string') setRoomLevelId(data.levelId);
-        if (data.gameMode === 'shoot' || data.gameMode === 'parkour' || data.gameMode === 'ronda') {
+        if (data.gameMode === 'shoot' || data.gameMode === 'parkour') {
           setRoomGameMode(data.gameMode);
         }
         if (
@@ -1719,11 +1693,11 @@ export function useSquadConnection(): SquadConnectionState {
         return null;
       }
       const wantedMode: GameMode =
-        opts?.gameMode === 'shoot' || opts?.gameMode === 'ronda' ? opts.gameMode : 'parkour';
-      const wantedFmt: ShootFormat = opts?.shootFormat ?? (wantedMode === 'ronda' ? '2v2' : '4v4');
+        opts?.gameMode === 'shoot' ? 'shoot' : 'parkour';
+      const wantedFmt: ShootFormat = opts?.shootFormat ?? '4v4';
       setJoining(true);
       setJoinStatus(
-        `Searching for open ${wantedFmt.toUpperCase()} ${wantedMode === 'ronda' ? 'RONDA' : wantedMode === 'shoot' ? 'Roomshot' : 'Parkour'} rooms…`
+        `Searching for open ${wantedFmt.toUpperCase()} ${wantedMode === 'shoot' ? 'Roomshot' : 'Parkour'} rooms…`
       );
       try {
         const q = query(
@@ -1741,7 +1715,7 @@ export function useSquadConnection(): SquadConnectionState {
           const d = docSnap.data();
           const mems = Array.isArray(d.memberIds) ? d.memberIds : [];
           const dMode: GameMode =
-            d.gameMode === 'shoot' || d.gameMode === 'ronda' ? d.gameMode : 'parkour';
+            d.gameMode === 'shoot' ? 'shoot' : 'parkour';
           const dFmt: ShootFormat =
             d.shootFormat === '1v1' ||
             d.shootFormat === '2v2' ||
@@ -2027,14 +2001,6 @@ export function useSquadConnection(): SquadConnectionState {
     [sendRelay]
   );
 
-  const sendRondaEvent = useCallback((payload: Record<string, unknown>) => {
-    sendRelay({
-      type: 'ronda:event',
-      ...payload,
-      senderName: currentNameRef.current,
-    });
-  }, [sendRelay]);
-
   const sendVoiceState = useCallback(
     (speakingLevel: number, muted: boolean, character: CharacterId) => {
       currentCharRef.current = character;
@@ -2114,7 +2080,6 @@ export function useSquadConnection(): SquadConnectionState {
     onArenaIceRef,
     onArenaIceClearRef,
     onArenaRoundRef,
-    onRondaEventRef,
     joining,
     joinStatus,
     error,
@@ -2141,7 +2106,6 @@ export function useSquadConnection(): SquadConnectionState {
     sendVoiceState,
     sendEchoCollected,
     sendMatchReset,
-    sendRondaEvent,
     dropPing,
     clearError,
   };

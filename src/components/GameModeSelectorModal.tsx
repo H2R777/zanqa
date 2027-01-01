@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
-import { Bot, Check, Crosshair, Map, Spade, X } from 'lucide-react';
+import { Bot, Check, Crosshair, Map, X } from 'lucide-react';
 
-export type HubGameMode = 'ronda' | 'shoot' | 'parkour' | 'bots';
+export type HubGameMode = 'shoot' | 'parkour' | 'bots';
 
 export interface HubModeOption {
   id: HubGameMode;
@@ -12,21 +12,10 @@ export interface HubModeOption {
   accentBorder: string;
   accentBg: string;
   accentText: string;
-  icon: typeof Spade;
+  icon: typeof Crosshair;
 }
 
 export const HUB_MODE_OPTIONS: HubModeOption[] = [
-  {
-    id: 'ronda',
-    title: 'RONDA',
-    badge: 'Cards',
-    subtitle: 'Authentic 40-card Moroccan classic with Ronda, Tringa, Missa & Este.',
-    meta: '1v1 / 2v2 / 4v4 · Friend Rooms',
-    accentBorder: 'border-[#fbbf24]',
-    accentBg: 'from-[#451a03]/90 via-[#78350f]/80 to-[#b45309]/70',
-    accentText: 'text-[#fde68a]',
-    icon: Spade,
-  },
   {
     id: 'shoot',
     title: 'Roomshot',

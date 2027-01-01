@@ -44,7 +44,7 @@ const MAX_MEMBERS_PER_ROOM = 8;
 const MAX_MESSAGES_PER_ROOM = 60;
 const MAX_ROOMS = 300;
 
-type GameMode = 'parkour' | 'shoot' | 'ronda';
+type GameMode = 'parkour' | 'shoot';
 type ShootFormat = '1v1' | '2v2' | '4v4' | 'ffa';
 type TeamId = 'A' | 'B' | 'ffa';
 type WeaponId = 'ak47' | 'ump45' | 'mp40';
@@ -955,7 +955,7 @@ async function startServer(): Promise<void> {
         bucket.set(relayId, ws);
         relayMeta.set(ws, { memberId: relayId, roomCode: code });
         const arena = getOrCreateArenaRoom(code);
-        if (msg.gameMode === 'shoot' || msg.gameMode === 'parkour' || msg.gameMode === 'ronda') {
+        if (msg.gameMode === 'shoot' || msg.gameMode === 'parkour') {
           arena.gameMode = msg.gameMode;
         }
         if (typeof msg.format === 'string' && VALID_SHOOT_FORMATS.has(msg.format as ShootFormat)) {
@@ -1188,30 +1188,9 @@ async function startServer(): Promise<void> {
           }
           return;
         }
-        if (type === 'ronda:event') {
-          const action = sanitizeText(msg.action, 24);
-          if (!action) return;
-          broadcastRelay(
-            rMeta.roomCode,
-            {
-              type: 'ronda:event',
-              action,
-              senderId: rMeta.memberId,
-              senderName: sanitizeText(msg.senderName, 24) || 'Player',
-              cardId: typeof msg.cardId === 'string' ? sanitizeText(msg.cardId, 48) : undefined,
-              roundNumber: typeof msg.roundNumber === 'number' ? msg.roundNumber : undefined,
-              mode: typeof msg.mode === 'string' ? sanitizeText(msg.mode, 16) : undefined,
-              targetScore: typeof msg.targetScore === 'number' ? Math.max(11, Math.min(81, msg.targetScore)) : undefined,
-              state: msg.state && typeof msg.state === 'object' ? msg.state : undefined,
-              ts: Date.now(),
-            },
-            rMeta.memberId
-          );
-          return;
-        }
         if (type === 'arena:config') {
           const arena = getOrCreateArenaRoom(rMeta.roomCode);
-          if (msg.gameMode === 'shoot' || msg.gameMode === 'parkour' || msg.gameMode === 'ronda') {
+          if (msg.gameMode === 'shoot' || msg.gameMode === 'parkour') {
             arena.gameMode = msg.gameMode;
           }
           if (typeof msg.format === 'string' && VALID_SHOOT_FORMATS.has(msg.format as ShootFormat)) {

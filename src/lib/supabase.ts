@@ -4,7 +4,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
  * Supabase client used ONLY for Realtime Broadcast/Presence relay between
  * players in the same room. This replaces the same-origin WebSocket relay
  * from `server.ts`, which cannot run on Vercel (static deployment), so
- * movement / arena / ronda events now travel through Supabase Realtime
+ * movement / arena events now travel through Supabase Realtime
  * channels keyed by room code — no custom server required.
  *
  * Configure with VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY (the publishable

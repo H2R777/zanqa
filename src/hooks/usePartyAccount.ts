@@ -58,7 +58,6 @@ export interface PartyLaunchEvent {
   roomCode: string;
   levelId: string;
   shootFormat: ShootFormat;
-  rondaMode: '1v1' | '2v2' | '4v4' | 'classic' | 'quick';
   partyId: string;
 }
 
@@ -71,7 +70,6 @@ export interface PartyState {
   activeRoomCode: string;
   activeLevelId: string;
   activeShootFormat: ShootFormat;
-  activeRondaMode: '1v1' | '2v2' | '4v4' | 'classic' | 'quick';
   launchNonce: number;
 }
 
@@ -162,7 +160,6 @@ export interface UsePartyAccountResult {
     roomCode: string;
     levelId: string;
     shootFormat: ShootFormat;
-    rondaMode: '1v1' | '2v2' | '4v4' | 'classic' | 'quick';
   }) => Promise<boolean>;
   isLeader: boolean;
 }
@@ -332,9 +329,7 @@ export function usePartyAccount(params: {
         }
 
         const activeMode: HubGameMode =
-          data.activeMode === 'shoot' || data.activeMode === 'parkour' || data.activeMode === 'ronda'
-            ? data.activeMode
-            : 'ronda';
+          data.activeMode === 'shoot' || data.activeMode === 'parkour' ? data.activeMode : 'shoot';
         const activeShootFormat: ShootFormat =
           data.activeShootFormat === '1v1' ||
           data.activeShootFormat === '2v2' ||
@@ -342,14 +337,6 @@ export function usePartyAccount(params: {
           data.activeShootFormat === 'ffa'
             ? data.activeShootFormat
             : '4v4';
-        const activeRondaMode: '1v1' | '2v2' | '4v4' | 'classic' | 'quick' =
-          data.activeRondaMode === '1v1' ||
-          data.activeRondaMode === '2v2' ||
-          data.activeRondaMode === '4v4' ||
-          data.activeRondaMode === 'classic' ||
-          data.activeRondaMode === 'quick'
-            ? data.activeRondaMode
-            : '1v1';
         const nonce = typeof data.launchNonce === 'number' ? data.launchNonce : 0;
         const activeRoomCode = String(data.activeRoomCode || '');
 
@@ -361,7 +348,6 @@ export function usePartyAccount(params: {
           activeRoomCode,
           activeLevelId: String(data.activeLevelId || ''),
           activeShootFormat,
-          activeRondaMode,
           launchNonce: nonce,
         });
 
@@ -377,7 +363,6 @@ export function usePartyAccount(params: {
             roomCode: activeRoomCode,
             levelId: String(data.activeLevelId || ''),
             shootFormat: activeShootFormat,
-            rondaMode: activeRondaMode,
             partyId,
           });
         }
@@ -550,11 +535,10 @@ export function usePartyAccount(params: {
         id: newId,
         leaderId: user.uid,
         memberIds: [user.uid],
-        activeMode: 'ronda',
+        activeMode: 'shoot',
         activeRoomCode: '',
         activeLevelId: '',
         activeShootFormat: '4v4',
-        activeRondaMode: '1v1',
         launchNonce: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -855,7 +839,6 @@ export function usePartyAccount(params: {
       roomCode: string;
       levelId: string;
       shootFormat: ShootFormat;
-      rondaMode: '1v1' | '2v2' | '4v4' | 'classic' | 'quick';
     }): Promise<boolean> => {
       if (!user || !partyDoc || partyDoc.leaderId !== user.uid) return false;
       try {
@@ -867,7 +850,6 @@ export function usePartyAccount(params: {
           activeRoomCode: params.roomCode,
           activeLevelId: params.levelId,
           activeShootFormat: params.shootFormat,
-          activeRondaMode: params.rondaMode,
           launchNonce: nextNonce,
           updatedAt: serverTimestamp(),
         });

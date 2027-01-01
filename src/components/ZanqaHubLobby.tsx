@@ -5,7 +5,6 @@ import {
   Gamepad2,
   HeartHandshake,
   Hash,
-  Layers,
   Maximize2,
   Minimize2,
   Plus,
@@ -16,7 +15,6 @@ import {
 } from 'lucide-react';
 import { type CharacterId } from '../shared/types';
 import { type GraphicsSettings } from '../game3d/graphicsSettings';
-import { preloadRondaCardAssets } from '../game/rondaCardAssets';
 import type {
   IncomingPartyInvite,
   PartyState,
@@ -55,14 +53,6 @@ const MODE_CTA_META: Record<
   HubGameMode,
   { title: string; subtitle: string; symbol: string; gradient: string; label: string }
 > = {
-  ronda: {
-    title: 'RONDA',
-    subtitle: 'START MATCH',
-    symbol: '♠',
-    label: 'RONDA',
-    gradient:
-      'from-[#5a160c]/95 via-[#9a2810]/95 to-[#dc4c16]/95 hover:from-[#7c1d0d] hover:via-[#b93112] hover:to-[#f97316] border-[#fb923c] shadow-[0_0_28px_rgba(249,115,22,0.5)]',
-  },
   shoot: {
     title: 'ROOMSHOT',
     subtitle: 'START ARENA',
@@ -111,11 +101,6 @@ export function ZanqaHubLobby({
   onOpenRoomCode,
   onStartPrimary,
 }: ZanqaHubLobbyProps) {
-  // Warm-preload all 40 Ronda card textures in the background
-  useEffect(() => {
-    void preloadRondaCardAssets();
-  }, []);
-
   const ctaMeta = MODE_CTA_META[selectedGameMode];
   const inParty = Boolean(party && party.memberIds.length > 0);
   const otherMembers = (party?.members || []).filter((m) => m.uid !== account.uid).slice(0, 3);
@@ -238,16 +223,6 @@ export function ZanqaHubLobby({
         {/* Left Minimal Action Rail: Deck, Account/Character, Squad */}
         <aside className="flex items-center shrink-0">
           <div className="flex flex-col gap-1.5 bg-[#0f172a]/76 backdrop-blur-md border-y border-r border-white/15 rounded-r-2xl py-2 px-1.5 sm:px-2 shadow-xl">
-            <button
-              type="button"
-              data-testid="hub-dock-deck"
-              onClick={() => onOpenModal('deck')}
-              title="Cards Deck"
-              aria-label="Cards Deck"
-              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl hover:bg-white/12 flex items-center justify-center text-white/90 hover:text-[#fde68a] transition-colors"
-            >
-              <Layers className="w-4 h-4 sm:w-5 sm:h-5" />
-            </button>
             <button
               type="button"
               onClick={onOpenAccount}
@@ -388,7 +363,7 @@ export function ZanqaHubLobby({
 
           <button
             type="button"
-            data-testid="hub-ronda-cta"
+            data-testid="hub-primary-cta"
             onClick={onStartPrimary}
             className={`group relative overflow-hidden px-5 sm:px-7 py-2 sm:py-2.5 rounded-xl bg-gradient-to-r border-2 transition-all duration-200 hover:scale-[1.03] active:scale-[0.98] ${ctaMeta.gradient}`}
           >

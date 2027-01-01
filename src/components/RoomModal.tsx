@@ -13,7 +13,6 @@ import {
   Play,
   RefreshCw,
   Send,
-  Spade,
   Users,
   Volume2,
   VolumeX,
@@ -307,24 +306,7 @@ export function RoomModal({
 
             {/* Mode & Format Selector inside active room */}
             <div className="space-y-2 rounded-xl bg-black/25 border border-white/10 p-3">
-              <div className="grid grid-cols-3 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextFmt = activeFormat === 'ffa' ? '2v2' : activeFormat;
-                    onChangeMode('ronda');
-                    if (activeFormat === 'ffa') onChangeFormat('2v2');
-                    squad.setRoomModeAndFormat('ronda', nextFmt);
-                  }}
-                  className={`py-1.5 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors ${
-                    activeMode === 'ronda'
-                      ? 'bg-[#f59e0b] text-[#160e05]'
-                      : 'bg-white/5 text-[var(--color-sand-muted)] hover:text-white'
-                  }`}
-                >
-                  <Spade className="w-3.5 h-3.5" />
-                  RONDA
-                </button>
+              <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -554,11 +536,9 @@ export function RoomModal({
               className="w-full py-3 rounded-xl bg-[var(--color-sunset-gold)] hover:bg-[var(--color-sunset-amber)] text-[#160e05] font-display text-xl font-bold inline-flex items-center justify-center gap-2 transition-colors"
             >
               <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-              {activeMode === 'ronda'
-                ? `Start ${activeFormat.toUpperCase()} RONDA`
-                : activeMode === 'shoot'
-                  ? `Enter ${activeFormat.toUpperCase()} Arena`
-                  : `Start ${activeFormat.toUpperCase()} Parkour`}
+              {activeMode === 'shoot'
+                ? `Enter ${activeFormat.toUpperCase()} Arena`
+                : `Start ${activeFormat.toUpperCase()} Parkour`}
             </button>
           </div>
         ) : tab === 'online' ? (
@@ -618,23 +598,7 @@ export function RoomModal({
 
             {/* Mode & Format picker before creating room */}
             <div className="space-y-2.5 rounded-xl bg-black/25 border border-white/10 p-3">
-              <div className="grid grid-cols-3 gap-1.5">
-                <button
-                  type="button"
-                  data-testid="room-mode-ronda"
-                  onClick={() => {
-                    onChangeMode('ronda');
-                    if (shootFormat === 'ffa') onChangeFormat('2v2');
-                  }}
-                  className={`py-2 rounded-lg text-xs font-bold inline-flex items-center justify-center gap-1 transition-colors ${
-                    gameMode === 'ronda'
-                      ? 'bg-[#f59e0b] text-[#160e05]'
-                      : 'bg-white/5 text-[var(--color-sand-muted)] hover:text-white'
-                  }`}
-                >
-                  <Spade className="w-3.5 h-3.5" />
-                  RONDA
-                </button>
+              <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
                   data-testid="room-mode-shoot"
@@ -721,7 +685,7 @@ export function RoomModal({
                 {squad.joining
                   ? squad.joinStatus || 'Creating…'
                   : `Create ${shootFormat.toUpperCase()} ${
-                      gameMode === 'ronda' ? 'RONDA' : gameMode === 'shoot' ? 'Roomshot' : 'Parkour'
+                      gameMode === 'shoot' ? 'Roomshot' : 'Parkour'
                     } Room`}
               </button>
             </form>
