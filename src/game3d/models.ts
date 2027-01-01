@@ -770,7 +770,6 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
     else if (st === 'prone') clipKey = 'prone';
     else if (st === 'shoot' || (a.shootTimer ?? 0) > 0) clipKey = a.prone ? 'prone' : 'shoot';
     else if (a.ads && !a.prone && st !== 'crouch' && speedRatio < 0.45) { clipKey = 'shoot'; timeScale = 0.3; }
-    else if (a.heroPose && rig.hasWeapon) { clipKey = 'shoot'; timeScale = 0; }
     else if (st === 'crouch') clipKey = 'crouch';
     else if (st === 'jump' || st === 'fall') clipKey = 'jump';
     else if (speedRatio > 0.06) {
@@ -793,7 +792,6 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
         }
       }
     }
-    if (a.heroPose && clipKey === 'run') clipKey = 'idle';
     const clip = rig.extClips.get(clipKey);
     if (clip) {
       const action = rig.extMixer.clipAction(clip);
@@ -809,8 +807,6 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
         action.setEffectiveTimeScale(timeScale);
         action.play();
         if (prev) rig.extMixer.clipAction(prev).crossFadeTo(action, 0.18, false);
-        // Lobby hero: freeze mid-aim pose so the character stands still holding the weapon two-handed
-        if (a.heroPose && clipKey === 'shoot') action.time = clip.duration * 0.4;
         rig.extCurrent = clipKey;
       } else {
         action.setEffectiveTimeScale(timeScale);
@@ -1121,18 +1117,6 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
       wPosZ = 0.29;
       wRotZ = recoil * 0.16;
       wRotY = 0;
-    } else if (a.heroPose) {
-      // Lobby hero: confident two-handed ready carry, muzzle down-forward
-      const breathe = Math.sin(a.time * 2.1);
-      shR = 1.18 + breathe * 0.02;
-      elR = 0.32;
-      shL = 1.02 + breathe * 0.02;
-      elL = 0.68;
-      wPosX = 0.3;
-      wPosY = 0.34 + breathe * 0.008;
-      wPosZ = 0.3;
-      wRotZ = 0.2;
-      wRotY = -0.16;
     } else if (sprinting) {
       // Diagonal carry across the chest with a loose stride swing
       const swing = Math.sin(a.runCycle);
@@ -1765,146 +1749,6 @@ export function buildEchoBeacon(): {
   };
 }
 
-/**
- * Builds a rich Moroccan Medina skyline cluster featuring flat towers, domes,
- * square minaret spires, setback crowns, rooftop antennas, and sagging cables.
- */
-export function buildSkylineCluster(
-  worldW3: number,
-  palette: LevelPalette,
-  textures: GameTextureSet,
-  propDensity: 'low' | 'medium' | 'high' = 'high'
-): { group: THREE.Group; disposables: Array<THREE.BufferGeometry | THREE.Material> } {
-  const group = new THREE.Group();
-  const disposables: Array<THREE.BufferGeometry | THREE.Material> = [];
-  const track = <T extends THREE.BufferGeometry | THREE.Material>(d: T): T => {
-    disposables.push(d);
-    return d;
-  };
-
-  const boxGeo = track(new THREE.BoxGeometry(1, 1, 1));
-  const domeGeo = track(createDomeGeometry(1.0));
-  const finialGeo = track(new THREE.CylinderGeometry(0.05, 0.1, 1.1, 6));
-  const spireGeo = track(new THREE.ConeGeometry(0.62, 2.2, 4));
-  const antennaGeo = track(new THREE.CylinderGeometry(0.03, 0.06, 3.8, 6));
-
-  const farMat = track(
-    new THREE.MeshStandardMaterial({
-      color: palette.farBuilding,
-      map: textures.windowGrid,
-      emissive: new THREE.Color(palette.keyHex),
-      emissiveMap: textures.windowGrid,
-      emissiveIntensity: 0.42,
-      roughness: 0.9,
-      metalness: 0.06,
-    })
-  );
-  const midMat = track(
-    new THREE.MeshStandardMaterial({
-      color: palette.midBuilding,
-      map: textures.windowGrid,
-      emissive: new THREE.Color(palette.keyHex),
-      emissiveMap: textures.windowGrid,
-      emissiveIntensity: 0.55,
-      roughness: 0.85,
-      metalness: 0.08,
-    })
-  );
-  const domeMat = track(
-    new THREE.MeshStandardMaterial({
-      color: palette.midBuilding,
-      roughness: 0.72,
-      metalness: 0.15,
-    })
-  );
-  applyPbr(domeMat, textures.plaster);
-  const brassMat = track(
-    new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.55, roughness: 0.28 })
-  );
-  const cableMat = track(new THREE.MeshBasicMaterial({ color: 0x161124 }));
-
-  const bgCount = propDensity === 'low' ? 36 : propDensity === 'medium' ? 54 : 74;
-  const maxSpan = Math.max(52, worldW3 + 44);
-
-  // Continuous dusk city floor valley plane so no sky void peeks between buildings
-  const valleyGeo = track(new THREE.PlaneGeometry(maxSpan + 120, 120));
-  const valleyMat = track(
-    new THREE.MeshBasicMaterial({
-      color: palette.farBuilding,
-    })
-  );
-  const valley = new THREE.Mesh(valleyGeo, valleyMat);
-  valley.rotation.x = -Math.PI / 2;
-  valley.position.set(maxSpan / 2 - 20, -10.8, -28);
-  group.add(valley);
-  const prevMidTop: Array<THREE.Vector3> = [];
-
-  for (let i = 0; i < bgCount; i++) {
-    const far = i % 2 === 0;
-    const mat = far ? farMat : midMat;
-    const bw = 3.8 + (i % 5) * 1.35;
-    const bh = far ? 15 + ((i * 7) % 15) : 9 + ((i * 5) % 10);
-    const bx = (i / bgCount) * maxSpan - 20;
-    const bz = far ? -36 - (i % 3) * 8 : -17 - (i % 3) * 5;
-    const topY = bh - 12;
-
-    const tower = new THREE.Mesh(boxGeo, mat);
-    tower.scale.set(bw, bh, 4.6);
-    tower.position.set(bx, bh / 2 - 12, bz);
-    group.add(tower);
-
-    // Architectural roofline variety: Moroccan dome, minaret spire, or setback + antenna
-    const styleMod = i % 7;
-    if (styleMod === 0) {
-      // Classic Moroccan Mosque / Kasbah Dome with brass finial
-      const r = Math.min(2.2, bw * 0.34);
-      const dome = new THREE.Mesh(domeGeo, domeMat);
-      dome.scale.setScalar(r);
-      dome.position.set(bx, topY - 0.1, bz);
-      const finial = new THREE.Mesh(finialGeo, brassMat);
-      finial.position.set(bx, topY + r * 1.25 + 0.35, bz);
-      group.add(dome, finial);
-    } else if (styleMod === 3) {
-      // Minaret tower + lantern + pointed cap
-      const minW = Math.min(1.6, bw * 0.28);
-      const minH = 4.6;
-      const shaft = new THREE.Mesh(boxGeo, domeMat);
-      shaft.scale.set(minW, minH, minW);
-      shaft.position.set(bx, topY + minH / 2, bz);
-      const lantern = new THREE.Mesh(boxGeo, brassMat);
-      lantern.scale.set(minW * 0.65, 0.9, minW * 0.65);
-      lantern.position.set(bx, topY + minH + 0.45, bz);
-      const spire = new THREE.Mesh(spireGeo, domeMat);
-      spire.scale.setScalar(minW * 0.55);
-      spire.position.set(bx, topY + minH + 1.5, bz);
-      group.add(shaft, lantern, spire);
-    } else if (styleMod === 5 && propDensity !== 'low') {
-      // Setback rooftop turret + radio antenna
-      const cap = new THREE.Mesh(boxGeo, mat);
-      cap.scale.set(bw * 0.56, 2.1, 2.8);
-      cap.position.set(bx, topY + 1.0, bz);
-      const ant = new THREE.Mesh(antennaGeo, brassMat);
-      ant.position.set(bx + bw * 0.14, topY + 3.2, bz);
-      group.add(cap, ant);
-    }
-
-    if (!far && propDensity === 'high') {
-      const anchor = new THREE.Vector3(bx, topY - 0.6, bz + 1.5);
-      const prev = prevMidTop[prevMidTop.length - 1];
-      if (prev && anchor.distanceTo(prev) < 12) {
-        const cable = createCatenaryCable(prev, anchor, 1.35, cableMat, 0.032, 10);
-        disposables.push(cable.geometry);
-        group.add(cable.mesh);
-      }
-      prevMidTop.push(anchor);
-    }
-  }
-
-  return { group, disposables };
-}
-
-// ---------- True 3D TPS Arena Builders (Full Depth + 360° Medina Surroundings) ----------
-
 export function buildPlatformMesh3D(
   p: Platform3D,
   textures: GameTextureSet,
@@ -2256,144 +2100,6 @@ export function buildPatrolHazardMesh3D(
   return { group, mat, disposables };
 }
 
-/**
- * Builds a full 360° Moroccan Medina skyline surrounding both ±Z sides and both X ends
- * so orbiting the behind-player camera in any direction reveals layered architecture.
- */
-export function buildArenaSkyline3D(
-  arena: Arena3D,
-  palette: LevelPalette,
-  textures: GameTextureSet,
-  propDensity: 'low' | 'medium' | 'high' = 'high'
-): { group: THREE.Group; disposables: Array<THREE.BufferGeometry | THREE.Material> } {
-  const group = new THREE.Group();
-  const disposables: Array<THREE.BufferGeometry | THREE.Material> = [];
-  const track = <T extends THREE.BufferGeometry | THREE.Material>(d: T): T => {
-    disposables.push(d);
-    return d;
-  };
-
-  const boxGeo = track(new THREE.BoxGeometry(1, 1, 1));
-  const domeGeo = track(createDomeGeometry(1.0));
-  const spireGeo = track(new THREE.ConeGeometry(0.65, 2.4, 4));
-  const finialGeo = track(new THREE.CylinderGeometry(0.05, 0.1, 1.1, 6));
-
-  const farMat = track(
-    new THREE.MeshStandardMaterial({
-      color: palette.farBuilding,
-      map: textures.windowGrid,
-      emissive: new THREE.Color(palette.keyHex),
-      emissiveMap: textures.windowGrid,
-      emissiveIntensity: 0.4,
-      roughness: 0.9,
-      metalness: 0.06,
-    })
-  );
-  const midMat = track(
-    new THREE.MeshStandardMaterial({
-      color: palette.midBuilding,
-      map: textures.windowGrid,
-      emissive: new THREE.Color(palette.keyHex),
-      emissiveMap: textures.windowGrid,
-      emissiveIntensity: 0.52,
-      roughness: 0.85,
-      metalness: 0.08,
-    })
-  );
-  const domeMat = track(
-    new THREE.MeshStandardMaterial({
-      color: palette.midBuilding,
-      roughness: 0.72,
-      metalness: 0.12,
-    })
-  );
-  applyPbr(domeMat, textures.plaster);
-  const brassMat = track(
-    new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.55, roughness: 0.28 })
-  );
-
-  const minX = arena.worldMinX - 38;
-  const maxX = arena.worldMaxX + 38;
-  const spanX = maxX - minX;
-  const centerX = (minX + maxX) / 2;
-
-  // Wide dusk valley floor underneath the entire 360° Medina
-  const floorGeo = track(new THREE.PlaneGeometry(spanX + 140, 220));
-  const floorMat = track(new THREE.MeshBasicMaterial({ color: palette.farBuilding }));
-  const floor = new THREE.Mesh(floorGeo, floorMat);
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.set(centerX, arena.voidY - 4.5, 0);
-  group.add(floor);
-
-  const perSide = propDensity === 'low' ? 18 : propDensity === 'medium' ? 28 : 38;
-  const baseFloorY = arena.voidY - 5.5;
-
-  const addTower = (bx: number, bz: number, bw: number, bh: number, bd: number, far: boolean, styleIdx: number) => {
-    const mat = far ? farMat : midMat;
-    const topY = baseFloorY + bh;
-    const tower = new THREE.Mesh(boxGeo, mat);
-    tower.scale.set(bw, bh, bd);
-    tower.position.set(bx, baseFloorY + bh / 2, bz);
-    group.add(tower);
-
-    if (styleIdx % 6 === 0) {
-      const r = Math.min(2.3, bw * 0.34);
-      const dome = new THREE.Mesh(domeGeo, domeMat);
-      dome.scale.setScalar(r);
-      dome.position.set(bx, topY - 0.1, bz);
-      const finial = new THREE.Mesh(finialGeo, brassMat);
-      finial.position.set(bx, topY + r * 1.25 + 0.35, bz);
-      group.add(dome, finial);
-    } else if (styleIdx % 6 === 3) {
-      const mw = Math.min(1.8, bw * 0.28);
-      const mh = 5.4;
-      const shaft = new THREE.Mesh(boxGeo, domeMat);
-      shaft.scale.set(mw, mh, mw);
-      shaft.position.set(bx, topY + mh / 2, bz);
-      const lantern = new THREE.Mesh(boxGeo, brassMat);
-      lantern.scale.set(mw * 0.65, 1.0, mw * 0.65);
-      lantern.position.set(bx, topY + mh + 0.5, bz);
-      const spire = new THREE.Mesh(spireGeo, domeMat);
-      spire.scale.setScalar(mw * 0.56);
-      spire.position.set(bx, topY + mh + 1.65, bz);
-      group.add(shaft, lantern, spire);
-    }
-  };
-
-  // Surround both -Z (left) and +Z (right) sides
-  for (const side of [-1, 1]) {
-    for (let i = 0; i < perSide; i++) {
-      const far = i % 2 === 0;
-      const bx = minX + (i / perSide) * spanX + ((i * 13) % 5) - 2;
-      const bz = side * (far ? 38 + (i % 3) * 9 : 21 + (i % 3) * 5.5);
-      const bw = 4.6 + (i % 5) * 1.5;
-      const bh = far ? 22 + ((i * 7) % 16) : 14 + ((i * 5) % 11);
-      addTower(bx, bz, bw, bh, 5.4, far, i + (side === 1 ? 2 : 0));
-    }
-  }
-
-  // Bookend towers behind spawn (-X) and past goal (+X) so looking straight back or forward is breathtaking
-  for (const endSide of [-1, 1]) {
-    const endX = endSide === -1 ? arena.worldMinX - 24 : arena.worldMaxX + 24;
-    for (let j = -4; j <= 4; j++) {
-      const far = Math.abs(j) % 2 === 0;
-      const bx = endX + endSide * (far ? 12 : 2);
-      const bz = j * 7.8;
-      const bw = 5.4 + (Math.abs(j) % 3) * 1.4;
-      const bh = far ? 26 + (Math.abs(j * 5) % 12) : 17 + (Math.abs(j * 3) % 10);
-      addTower(bx, bz, bw, bh, 5.8, far, Math.abs(j * 3));
-    }
-  }
-
-  return { group, disposables };
-}
-
-// ---------- External FBX / GLB characters (optional, drop-in) ----------
-// If public/assets/models/character-male.glb / character-female.glb exist
-// (or a universal character.glb/.fbx), rigs use them with AnimationMixer
-// clips; otherwise procedural rigs run. Templates load once per session
-// and are shared by the lobby (TitleScene3D) and RoomShot (ClashArenaView).
-
 export interface ExternalCharacterTemplate {
   root: THREE.Object3D;
   clips: Map<string, THREE.AnimationClip>;
@@ -2464,24 +2170,34 @@ const externalTemplateCache: Record<ExternalGender, ExternalCharacterTemplate | 
   female: null,
 };
 let externalLoadPromise: Promise<Record<ExternalGender, ExternalCharacterTemplate | null>> | null = null;
+let externalLoadSettled = false;
+
+/** True once both gender loads have finished (successfully or not). */
+export function externalCharactersSettled(): boolean {
+  return externalLoadSettled;
+}
 
 /** Kick off the one-time load of the male/female external templates. */
 export function ensureExternalCharacters(): Promise<Record<ExternalGender, ExternalCharacterTemplate | null>> {
   if (!externalLoadPromise) {
     externalLoadPromise = (async () => {
-      const [male, female] = await Promise.all([
-        loadExternalCharacter('/assets/models/character-male').then(
-          (t) => t ?? loadExternalCharacter('/assets/models/character')
-        ),
-        loadExternalCharacter('/assets/models/character-female'),
-      ]);
-      externalTemplateCache.male = male;
-      externalTemplateCache.female = female;
+      const maleP = loadExternalCharacter('/assets/models/character-male').then(
+        (t) => t ?? loadExternalCharacter('/assets/models/character')
+      );
+      const femaleP = loadExternalCharacter('/assets/models/character-female');
+      maleP.then((t) => { externalTemplateCache.male = t; }).catch(() => { externalTemplateCache.male = null; });
+      femaleP.then((t) => { externalTemplateCache.female = t; }).catch(() => { externalTemplateCache.female = null; });
+      await Promise.allSettled([maleP, femaleP]);
+      externalLoadSettled = true;
       return externalTemplateCache;
     })().catch(() => externalTemplateCache);
   }
   return externalLoadPromise;
 }
+
+// Kick off the GLB preload at module load so lobby/arena rigs use the real
+// characters immediately instead of flashing the procedural fallback first
+void ensureExternalCharacters();
 
 /** Synchronous access to a loaded template (null while loading / absent). */
 export function getExternalTemplate(gender: ExternalGender): ExternalCharacterTemplate | null {

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { LEVELS } from './levels';
 import {
   GETUP_DURATION_3D,
   KNOCKDOWN_DURATION_3D,
@@ -13,7 +12,6 @@ import {
   canPush,
   computeCameraRelativeMove,
   computeThirdPersonCamera,
-  convertLevelToArena3D,
   createInitialPlayer3D,
   createRemoteInterpolator,
   findPushTarget,
@@ -23,38 +21,32 @@ import {
   stepRemoteInterpolator,
   triggerPushAction,
 } from './physics3d';
+import type { Arena3D } from './physics3d';
 
-test('convertLevelToArena3D builds stable wide 3D arenas for all 8 levels', () => {
-  for (const level of LEVELS) {
-    const arena = convertLevelToArena3D(level);
-    assert.ok(arena.platforms.length >= level.platforms.length, `platforms missing for ${level.id}`);
-    assert.equal(arena.echoes.length, level.echoes.length, `echo count mismatch for ${level.id}`);
-    assert.ok(arena.platforms[0].d >= 12, `spawn platform too narrow in Z for ${level.id}`);
-
-    const p = createInitialPlayer3D(arena);
-    const startY = p.y;
-    for (let i = 0; i < 60; i++) {
-      stepPlayer3D(
-        p,
-        {
-          moveForward: 0,
-          moveRight: 0,
-          camYaw: arena.spawnYaw,
-          jumpHeld: false,
-          jumpJustPressed: false,
-          jumpJustReleased: false,
-          dashJustPressed: false,
-        },
-        arena,
-        1 / 60,
-        i / 60,
-        level.duration
-      );
-    }
-    assert.equal(p.onGround, true, `spawn player must stand firmly on ground for ${level.id}`);
-    assert.ok(Math.abs(p.y - startY) < 0.15, `spawn player drifted vertically on ${level.id}`);
-  }
+/** Minimal flat arena fixture (replaces the old converted parkour levels). */
+const makeTestArena = (): Arena3D => ({
+  worldMinX: -40,
+  worldMaxX: 40,
+  worldHalfZ: 10,
+  voidY: -12,
+  spawnX: 0,
+  spawnY: 1,
+  spawnZ: 0,
+  spawnYaw: Math.PI / 2,
+  platforms: [
+    {
+      id: 'ground',
+      x: 0, y: 0, z: 0, w: 60, h: 2, d: 20,
+      style: 'stah', color: '#b08968',
+      originX: 0, originY: 0, originZ: 0, dx: 0, dy: 0, dz: 0,
+    },
+  ],
+  echoes: [],
+  checkpoints: [],
+  hazards: [],
+  hazardZones: [],
 });
+
 
 test('computeCameraRelativeMove maps forward/right across all 4 cardinal camera yaws', () => {
   const approx = (a: number, b: number, eps = 1e-4) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
@@ -84,7 +76,7 @@ test('computeCameraRelativeMove maps forward/right across all 4 cardinal camera 
 });
 
 test('computeThirdPersonCamera sits behind player facing forward and pulls in against walls', () => {
-  const arena = convertLevelToArena3D(LEVELS[0]);
+  const arena = makeTestArena();
   const player = createInitialPlayer3D(arena);
   const openCam = computeThirdPersonCamera(player, Math.PI / 2, 0.22, [], 0, 5.4, 0.85, 1.52);
 
@@ -150,7 +142,7 @@ test('findPushTarget detects front & shoulder-to-shoulder targets and ignores kn
 });
 
 test('push -> knockdown -> getup -> immunity lifecycle works cleanly', () => {
-  const arena = convertLevelToArena3D(LEVELS[0]);
+  const arena = makeTestArena();
   const attacker = createInitialPlayer3D(arena);
   const victim = createInitialPlayer3D(arena, 0);
   victim.x = attacker.x + 1.8;

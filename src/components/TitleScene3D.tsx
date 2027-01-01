@@ -16,9 +16,9 @@ import {
   createExternalRig,
   ensureExternalCharacters,
   getExternalTemplate,
+  externalCharactersSettled,
 } from '../game3d/models';
 import { LevelPalette } from '../game/levels';
-import { buildWeaponMesh } from '../game3d/arenaModels';
 
 const TITLE_PALETTE: LevelPalette = {
   skyStops: ['#241243', '#6d2f5e', '#d95f38', '#ffb347'],
@@ -253,19 +253,12 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
     // session); procedural rigs otherwise. The tick loop rebuilds rigs
     // once the templates arrive.
     ensureExternalCharacters();
-    const makeTitleRig = (chId: CharacterId, withWeapon: boolean, gender: 'male' | 'female'): RunnerRig => {
+    const makeTitleRig = (chId: CharacterId, gender: 'male' | 'female'): RunnerRig => {
       const t = getExternalTemplate(gender);
-      if (!t) {
-        const rig = buildRunnerRig(chId, withWeapon, textures, gender);
-        if (withWeapon) { rig.weaponPivot.add(buildWeaponMesh('ak47').group); rig.hasWeapon = true; }
-        return rig;
-      }
-      const rig = createExternalRig(t, chId, gender);
-      if (withWeapon) { rig.weaponPivot.add(buildWeaponMesh('ak47').group); rig.hasWeapon = true; }
-      return rig;
+      if (!t) return buildRunnerRig(chId, false, textures, gender);
+      return createExternalRig(t, chId, gender);
     };
-
-    let heroRig: RunnerRig = makeTitleRig(selectedCharRef.current, false, genderRef.current);
+    let heroRig: RunnerRig = makeTitleRig(selectedCharRef.current, genderRef.current);
     heroRig.group.position.set(0.85, 2.42, 7.2);
     heroRig.group.rotation.y = 0;
     heroRig.group.scale.setScalar(1.24);
@@ -301,8 +294,6 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
     // Solo lobby turntable: drag left/right to rotate the CHARACTER in place.
     // The camera stays fixed; hero yaw eases back to front-facing while companions are present.
     const ORBIT_PIVOT = { x: 0.8, y: 3.7, z: 6.0 };
-    // Palm crowns / water tank / antenna mast volumes the orbit camera must stay out of [x, z, radius, topY]
-    const ORBIT_OBSTACLES: Array<[number, number, number, number]> = [];
     let orbitYawT = 0, orbitYaw = 0;
     let orbitDragging = false, orbitPointerId = -1, orbitLastX = 0, orbitCursor = '';
     let swayAmt = 1; // smoothed cinematic sway: 0 in solo (rock-steady camera), 1 with companions
@@ -403,7 +394,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       ) {
         scene.remove(heroRig.group);
         heroRig.dispose();
-        heroRig = makeTitleRig(selectedCharRef.current, false, genderRef.current);
+        heroRig = makeTitleRig(selectedCharRef.current, genderRef.current);
         heroRig.group.position.set(0.85, 2.42, 7.2);
         heroRig.group.rotation.y = 0;
         heroRig.group.scale.setScalar(1.24);
@@ -430,27 +421,16 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
         const oz = camBaseZ - ORBIT_PIVOT.z;
         const orbitRadius = Math.max(2, Math.hypot(ox, oy, oz));
         const yawNow = Math.atan2(ox, oz); // camera fixed: the hero turns, not the camera
-        // Never dip below deck-top height (3.35 world units) anywhere on the orbit
-        const elevFloor = Math.asin(THREE.MathUtils.clamp((3.35 - ORBIT_PIVOT.y) / orbitRadius, -1, 1));
-        const elevNow = Math.max(elevFloor,
-          Math.asin(THREE.MathUtils.clamp(oy / orbitRadius, -1, 1)));
+        const elevNow = Math.asin(THREE.MathUtils.clamp(oy / orbitRadius, -1, 1));
         let camX = ORBIT_PIVOT.x + orbitRadius * Math.cos(elevNow) * Math.sin(yawNow);
         const camY = ORBIT_PIVOT.y + orbitRadius * Math.sin(elevNow);
         let camZ = ORBIT_PIVOT.z + orbitRadius * Math.cos(elevNow) * Math.cos(yawNow);
-        // Push the camera out of palm / tank / mast volumes so orbiting never clips the decor
-        for (const [obX, obZ, obR, obTop] of ORBIT_OBSTACLES) {
-          if (camY >= obTop) continue;
-          const dx = camX - obX, dz = camZ - obZ;
-          const d2 = dx * dx + dz * dz;
-          if (d2 < obR * obR && d2 > 1e-6) {
-            const d = Math.sqrt(d2);
-            camX = obX + (dx / d) * obR;
-            camZ = obZ + (dz / d) * obR;
-          }
-        }
         camera.position.set(camX, camY, camZ);
         camera.lookAt(ORBIT_PIVOT.x, ORBIT_PIVOT.y + 0.05, ORBIT_PIVOT.z - 0.6);
 
+        // Hide the hero until the GLB template is ready; the procedural rig only
+        // appears if the load definitively settled without a template (offline).
+        heroRig.group.visible = !!getExternalTemplate(genderRef.current) || externalCharactersSettled();
         animateRunnerRig(
           heroRig,
           {
@@ -498,7 +478,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
               entry = undefined;
             }
             if (!entry) {
-              const rig = makeTitleRig(comp.character, false, comp.character === 'salma' ? 'female' : 'male');
+              const rig = makeTitleRig(comp.character, comp.character === 'salma' ? 'female' : 'male');
               const slot = COMPANION_SLOTS[i % COMPANION_SLOTS.length];
               rig.group.position.set(0.85 + slot[0], 2.42, 7.2 - slot[1]);
               rig.group.rotation.y = 0;
@@ -508,6 +488,8 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
               entry = { rig, character: comp.character };
               companionRigs.set(comp.key, entry);
             }
+            entry.rig.group.visible =
+              !!getExternalTemplate(comp.character === 'salma' ? 'female' : 'male') || externalCharactersSettled();
             animateRunnerRig(
               entry.rig,
               {

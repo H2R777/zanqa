@@ -144,50 +144,6 @@ export const MEDINA_DISTRICTS: DistrictInfo[] = [
   },
 ];
 
-export interface PosterHotspot {
-  id: string;
-  label: string;
-  detail: string;
-  x: number;
-  y: number;
-  color: string;
-}
-
-export const POSTER_HOTSPOTS: PosterHotspot[] = [
-  {
-    id: 'title',
-    label: 'Zanqa Graphic Lockup',
-    detail: 'Bold urban street-art lettering pairing warm golden gradients with electric cyan outlines.',
-    x: 75,
-    y: 19,
-    color: '#F59E0B',
-  },
-  {
-    id: 'squad-couch',
-    label: 'Connected Across Cities',
-    detail: 'Youssef, Mehdi, Amine, and Salma linking mobile touch and gamepads with boom-mic headsets.',
-    x: 50,
-    y: 52,
-    color: '#A78BFA',
-  },
-  {
-    id: 'badge-voice',
-    label: 'Real-Time Voice & Mic',
-    detail: 'Built-in squad audio waveforms and low-latency cross-play callouts from anywhere.',
-    x: 24,
-    y: 84,
-    color: '#38BDF8',
-  },
-  {
-    id: 'badge-players',
-    label: '1–4 Player Cross-Play',
-    detail: 'Drop into the same Medina rooftop mission from phones, laptops, or controllers.',
-    x: 84,
-    y: 84,
-    color: '#F59E0B',
-  },
-];
-
 export type PlayerAnimState =
   | 'idle'
   | 'run'

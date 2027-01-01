@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { COVER_ART_URL, type CharacterId, getCharacterById } from '../shared/types';
 
 /**
- * Small circular character portrait (cropped from the cover art, same
- * technique as SquadSection) used so every squad/friend member's character
+ * Small circular character portrait (cropped from the cover art) used
+ * so every squad/friend member's character
  * is visible next to the local player's.
  */
 export function CharacterAvatar({
