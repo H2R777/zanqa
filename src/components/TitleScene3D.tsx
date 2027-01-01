@@ -432,6 +432,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
             scaleY: 1,
             speakingLevel: 0,
             heroPose: true,
+            continuousYaw: true,
             time: t,
           },
           dt

@@ -186,6 +186,7 @@ export interface RunnerAnimInput {
   scaleY: number;
   speakingLevel: number;
   heroPose?: boolean; // cool athletic idle pose on title screen
+  continuousYaw?: boolean; // apply yaw directly, no shortest-angle wrap (lobby turntable)
   time: number;
 }
 
@@ -760,8 +761,14 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
   // External FBX/GLB character: AnimationMixer clips instead of procedural joints
   if (rig.extMixer && rig.extClips) {
     const extTargetYaw = is3D ? (a.yaw as number) : a.facing === 1 ? Math.PI / 2 : -Math.PI / 2;
-    const extDelta = shortestAngleDelta(rig.group.rotation.y, extTargetYaw);
-    rig.group.rotation.y += extDelta * (1 - Math.exp(-20 * safeDt));
+    if (a.continuousYaw) {
+      // Turntable: caller owns smoothing; apply yaw continuously so accumulated
+      // rotation never wraps around and reverses direction.
+      rig.group.rotation.y = extTargetYaw;
+    } else {
+      const extDelta = shortestAngleDelta(rig.group.rotation.y, extTargetYaw);
+      rig.group.rotation.y += extDelta * (1 - Math.exp(-20 * safeDt));
+    }
 
     let clipKey = 'idle';
     let timeScale = 1;
@@ -832,8 +839,12 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
   // Face direction smoothly with shortest-angle wrapping so 360° turning never spins
   // Local runner forward axis is +X; forwardFromYaw(yaw) = (sin yaw, 0, cos yaw) -> rotY = yaw - PI/2
   const targetYaw = is3D ? (a.yaw as number) - Math.PI / 2 : a.facing === 1 ? 0 : Math.PI;
-  const yawDelta = shortestAngleDelta(rig.bodyPivot.rotation.y, targetYaw);
-  rig.bodyPivot.rotation.y += yawDelta * (1 - Math.exp(-20 * safeDt));
+  if (a.continuousYaw) {
+    rig.bodyPivot.rotation.y = targetYaw;
+  } else {
+    const yawDelta = shortestAngleDelta(rig.bodyPivot.rotation.y, targetYaw);
+    rig.bodyPivot.rotation.y += yawDelta * (1 - Math.exp(-20 * safeDt));
+  }
   rig.bodyPivot.scale.set(a.scaleX, a.scaleY, 1);
 
   // Voice mic tip glow reactivity
