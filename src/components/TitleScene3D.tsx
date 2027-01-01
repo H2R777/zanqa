@@ -296,7 +296,11 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       if (!orbitDragging || e.pointerId !== orbitPointerId) return;
       const dx = e.clientX - orbitLastX;
       orbitLastX = e.clientX;
-      orbitYawT = THREE.MathUtils.clamp(orbitYawT + dx * 0.025, -12, 12);
+      orbitYawT += dx * 0.025;
+      // Keep accumulated yaw bounded without a hard stop: shift target AND chase
+      // value by the same 2PI so the rendered orientation never jumps or sticks.
+      while (orbitYawT > Math.PI) { orbitYawT -= Math.PI * 2; orbitYaw -= Math.PI * 2; }
+      while (orbitYawT < -Math.PI) { orbitYawT += Math.PI * 2; orbitYaw += Math.PI * 2; }
     };
     const onOrbitEnd = (e: PointerEvent) => {
       if (e.pointerId !== orbitPointerId) return;
@@ -392,8 +396,14 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
         const camBaseZ = isPortrait ? 16.4 : 11.8;
         const soloOrbit = companionsRef.current.length === 0;
         if (!soloOrbit) orbitYawT = 0;
-        const orbitLerp = 1 - Math.exp(-dt * (orbitDragging ? 90 : 25));
-        orbitYaw += (orbitYawT - orbitYaw) * orbitLerp;
+        if (orbitDragging && soloOrbit) {
+          // Solo drag: 1:1 finger tracking — the character follows the finger
+          // exactly and stops the moment the finger stops.
+          orbitYaw = orbitYawT;
+        } else {
+          const orbitLerp = 1 - Math.exp(-dt * 25);
+          orbitYaw += (orbitYawT - orbitYaw) * orbitLerp;
+        }
         const desiredCursor = soloOrbit ? (orbitDragging ? 'grabbing' : 'grab') : '';
         if (desiredCursor !== orbitCursor) { orbitCursor = desiredCursor; document.body.style.cursor = desiredCursor; }
         swayAmt = THREE.MathUtils.damp(swayAmt, soloOrbit ? 0 : 1, 3, dt);
