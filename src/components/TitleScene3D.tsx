@@ -7,18 +7,17 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { CharacterId } from '../shared/types';
 import { FpsCap, GraphicsQuality, getQualityProfile } from '../game3d/graphicsSettings';
 import { createFramePacer, detectSoftwareGl } from '../game3d/glUtils';
-import { createGameTextures, createSkyDome } from '../game3d/textures';
+import { createGameTextures } from '../game3d/textures';
 import {
   RunnerRig,
   animateRunnerRig,
   buildEchoBeacon,
-  buildPlatformMesh,
   buildRunnerRig,
   createExternalRig,
   ensureExternalCharacters,
   getExternalTemplate,
 } from '../game3d/models';
-import { LevelPalette, Platform } from '../game/levels';
+import { LevelPalette } from '../game/levels';
 import { buildWeaponMesh } from '../game3d/arenaModels';
 
 const TITLE_PALETTE: LevelPalette = {
@@ -87,7 +86,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       renderer = new THREE.WebGLRenderer({
         antialias: profile.antialias && !isSw && !isTouchMobile,
         powerPreference: isTouchMobile ? 'default' : 'high-performance',
-        alpha: false,
+        alpha: true,
         failIfMajorPerformanceCaveat: false,
       });
       const glRenderer = renderer;
@@ -101,6 +100,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       renderer.toneMappingExposure = 1.12;
       renderer.shadowMap.enabled = useShadows;
       if (useShadows) renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.setClearColor(0x000000, 0);
       renderer.domElement.style.display = 'block';
       renderer.domElement.style.width = '100%';
       renderer.domElement.style.height = '100%';
@@ -108,7 +108,6 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       container.appendChild(renderer.domElement);
 
       const scene = new THREE.Scene();
-      scene.fog = new THREE.FogExp2(new THREE.Color(TITLE_PALETTE.fogHex), 0.009);
 
       try {
         const pmrem = new THREE.PMREMGenerator(renderer);
@@ -119,9 +118,6 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
         envTarget = null;
       }
 
-      const sunDir = new THREE.Vector3(-0.28, 0.1, -1.0).normalize();
-      const sky = createSkyDome(TITLE_PALETTE.skyStops, sunDir);
-      scene.add(sky.mesh);
 
     const camera = new THREE.PerspectiveCamera(44, 16 / 9, 0.1, 260);
     camera.position.set(1.6, 4.4, 13.5);
@@ -163,290 +159,30 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
     const textures = createGameTextures(maxAniso, profile.textureSize, profile.normalMaps);
     const disposables: Array<THREE.BufferGeometry | THREE.Material> = [];
 
-    // ── Golden Oasis backdrop: sand sea, kasbah fortress, palms & pond ──
-    const sandMat = new THREE.MeshStandardMaterial({ color: 0xda9750, roughness: 1, metalness: 0 });
-    disposables.push(sandMat);
-    const groundGeo = new THREE.CircleGeometry(130, 48);
-    groundGeo.rotateX(-Math.PI / 2);
-    disposables.push(groundGeo);
-    const sandGround = new THREE.Mesh(groundGeo, sandMat);
-    sandGround.position.set(0, 0, -18);
-    sandGround.receiveShadow = true;
-    scene.add(sandGround);
-
-    // Rolling dune ridges fading into the warm haze
-    const makeDune = (w: number, d: number, h: number, color: number, seed: number) => {
-      const geo = new THREE.PlaneGeometry(w, d, 56, 18);
-      geo.rotateX(-Math.PI / 2);
-      const pos = geo.attributes.position;
-      for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i);
-        const z = pos.getZ(i);
-        const ridge = Math.exp(-Math.pow(z / (d * 0.3), 2));
-        const wob = 0.74 + 0.26 * Math.sin(x * 0.11 + seed) + 0.12 * Math.sin(x * 0.033 + seed * 2.7);
-        pos.setY(i, h * ridge * wob - 0.5);
-      }
-      geo.computeVertexNormals();
-      disposables.push(geo);
-      const mat = new THREE.MeshStandardMaterial({ color, roughness: 1, metalness: 0 });
-      disposables.push(mat);
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.receiveShadow = true;
-      return mesh;
-    };
-    const duneFar = makeDune(280, 80, 17, 0xcf8448, 1.7);
-    duneFar.position.set(-6, -0.4, -58);
-    scene.add(duneFar);
-    const duneLeft = makeDune(180, 48, 9, 0xd89454, 4.2);
-    duneLeft.position.set(-38, -0.3, -30);
-    duneLeft.rotation.y = 0.45;
-    scene.add(duneLeft);
-    const duneRight = makeDune(180, 48, 8, 0xd28e4e, 8.9);
-    duneRight.position.set(40, -0.3, -27);
-    duneRight.rotation.y = -0.5;
-    scene.add(duneRight);
-    const duneNear = makeDune(150, 30, 4.2, 0xdd9a50, 2.6);
-    duneNear.position.set(2, -0.5, -17);
-    scene.add(duneNear);
-
-    // Moroccan kasbah: tapered mud-brick towers with stepped merlon crowns
-    const mudMat = new THREE.MeshStandardMaterial({ map: textures.plaster.map, color: 0xd09a5f, roughness: 0.95 });
-    const mudDarkMat = new THREE.MeshStandardMaterial({ color: 0xa9743f, roughness: 1 });
-    const doorMat = new THREE.MeshStandardMaterial({ color: 0x4a2b12, roughness: 0.9 });
-    const litWindowMat = new THREE.MeshStandardMaterial({
-      color: 0x3a2408, emissive: new THREE.Color('#ffb74d'), emissiveIntensity: 1.6, roughness: 0.6,
-    });
-    disposables.push(mudMat, mudDarkMat, doorMat, litWindowMat);
-
-    const addMerlons = (parent: THREE.Group, cx: number, cz: number, w: number, d: number, topY: number, mat: THREE.Material) => {
-      const geo = new THREE.BoxGeometry(0.34, 0.44, 0.2);
-      disposables.push(geo);
-      const step = 0.64;
-      for (let x = -w / 2 + 0.32; x <= w / 2 - 0.31; x += step) {
-        for (const zz of [-d / 2 + 0.07, d / 2 - 0.07]) {
-          const m = new THREE.Mesh(geo, mat);
-          m.position.set(cx + x, topY + 0.22, cz + zz);
-          parent.add(m);
-        }
-      }
-      for (let z = -d / 2 + 0.6; z <= d / 2 - 0.59; z += step) {
-        for (const xx of [-w / 2 + 0.07, w / 2 - 0.07]) {
-          const m = new THREE.Mesh(geo, mat);
-          m.rotation.y = Math.PI / 2;
-          m.position.set(cx + xx, topY + 0.22, cz + z);
-          parent.add(m);
-        }
-      }
-    };
-
-    const addKasbahTower = (parent: THREE.Group, x: number, z: number, w: number, h: number, mat: THREE.Material) => {
-      const geo = new THREE.CylinderGeometry(w * 0.62, w * 0.72, h, 4, 1);
-      geo.rotateY(Math.PI / 4);
-      disposables.push(geo);
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(x, h / 2, z);
-      mesh.castShadow = useShadows;
-      mesh.receiveShadow = true;
-      parent.add(mesh);
-      addMerlons(parent, x, z, w * 0.9, w * 0.9, h, mat);
-    };
-
-    const buildKasbah = () => {
-      const g = new THREE.Group();
-      const wallFB = new THREE.BoxGeometry(6.4, 3.4, 0.55);
-      disposables.push(wallFB);
-      for (const zz of [-2.15, 2.15]) {
-        const wall = new THREE.Mesh(wallFB, mudDarkMat);
-        wall.position.set(0, 1.7, zz);
-        wall.castShadow = useShadows;
-        wall.receiveShadow = true;
-        g.add(wall);
-      }
-      const wallLR = new THREE.BoxGeometry(0.55, 3.4, 4.4);
-      disposables.push(wallLR);
-      for (const xx of [-3.15, 3.15]) {
-        const wall = new THREE.Mesh(wallLR, mudDarkMat);
-        wall.position.set(xx, 1.7, 0);
-        wall.castShadow = useShadows;
-        wall.receiveShadow = true;
-        g.add(wall);
-      }
-      addKasbahTower(g, -3.15, -2.15, 2.1, 4.8, mudMat);
-      addKasbahTower(g, 3.15, -2.15, 2.1, 4.8, mudMat);
-      addKasbahTower(g, -3.15, 2.15, 2.1, 5.2, mudMat);
-      addKasbahTower(g, 3.15, 2.15, 2.1, 5.2, mudMat);
-      addKasbahTower(g, 0, -1.1, 3.0, 7.4, mudMat);
-      const doorGeo = new THREE.BoxGeometry(1.05, 1.6, 0.12);
-      disposables.push(doorGeo);
-      const door = new THREE.Mesh(doorGeo, doorMat);
-      door.position.set(0, 0.8, 2.46);
-      g.add(door);
-      const winGeo = new THREE.BoxGeometry(0.26, 0.36, 0.08);
-      disposables.push(winGeo);
-      const winPos: Array<[number, number, number]> = [
-        [-0.6, 4.4, 0.42], [0.6, 4.4, 0.42], [0, 5.7, 0.42],
-        [-3.15, 3.4, 3.24], [3.15, 3.8, 3.24],
-        [-1.85, 2.2, 2.47], [1.85, 2.5, 2.47],
-      ];
-      for (const [x, y, z] of winPos) {
-        const win = new THREE.Mesh(winGeo, litWindowMat);
-        win.position.set(x, y, z);
-        g.add(win);
-      }
-      return g;
-    };
-
-    const kasbahMain = buildKasbah();
-    kasbahMain.position.set(-10.5, 0, -16);
-    kasbahMain.rotation.y = 0.38;
-    kasbahMain.scale.setScalar(1.2);
-    scene.add(kasbahMain);
-    const kasbahFar = buildKasbah();
-    kasbahFar.position.set(15, 0, -27);
-    kasbahFar.rotation.y = -0.3;
-    kasbahFar.scale.setScalar(0.85);
-    scene.add(kasbahFar);
-
-    // Date palms framing the terrace
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x8a5a33, roughness: 1 });
-    const frondMat = new THREE.MeshStandardMaterial({ color: 0x4f7f36, roughness: 0.9, side: THREE.DoubleSide });
-    const frondMat2 = new THREE.MeshStandardMaterial({ color: 0x649544, roughness: 0.9, side: THREE.DoubleSide });
-    const dateMat = new THREE.MeshStandardMaterial({ color: 0xd98a2b, roughness: 0.7 });
-    disposables.push(trunkMat, frondMat, frondMat2, dateMat);
-
-    const frondGeo = new THREE.PlaneGeometry(0.36, 2.5, 1, 8);
-    frondGeo.rotateX(-Math.PI / 2);
-    frondGeo.translate(0, 0, -1.25);
-    {
-      const fp = frondGeo.attributes.position;
-      for (let i = 0; i < fp.count; i++) {
-        const t = THREE.MathUtils.clamp(-fp.getZ(i) / 2.5, 0, 1);
-        fp.setX(i, fp.getX(i) * (1 - t * 0.78));
-        fp.setY(i, t * 2.5 * 0.34 - t * t * 1.05);
-      }
-      frondGeo.computeVertexNormals();
+    // Soft blob shadow grounding the hero on the painted village backdrop
+    const blobCanvas = document.createElement('canvas');
+    blobCanvas.width = 256;
+    blobCanvas.height = 128;
+    const blobCtx = blobCanvas.getContext('2d');
+    if (blobCtx) {
+      const blobGrad = blobCtx.createRadialGradient(128, 64, 8, 128, 64, 120);
+      blobGrad.addColorStop(0, 'rgba(20,26,12,0.5)');
+      blobGrad.addColorStop(0.6, 'rgba(20,26,12,0.28)');
+      blobGrad.addColorStop(1, 'rgba(20,26,12,0)');
+      blobCtx.fillStyle = blobGrad;
+      blobCtx.fillRect(0, 0, 256, 128);
     }
-    disposables.push(frondGeo);
+    const blobTexture = new THREE.CanvasTexture(blobCanvas);
+    const blobGeo = new THREE.PlaneGeometry(6.4, 2.4);
+    blobGeo.rotateX(-Math.PI / 2);
+    const blobMat = new THREE.MeshBasicMaterial({ map: blobTexture, transparent: true, depthWrite: false });
+    const blobShadow = new THREE.Mesh(blobGeo, blobMat);
+    blobShadow.position.set(0.85, 2.4, 7.0);
+    blobShadow.renderOrder = 1;
+    scene.add(blobShadow);
+    disposables.push(blobGeo, blobMat);
 
-    const buildPalm = (height: number, lean: number, leanAngle: number) => {
-      const g = new THREE.Group();
-      const trunkGeo = new THREE.CylinderGeometry(0.09, 0.17, height, 7, 6);
-      trunkGeo.translate(0, height / 2, 0);
-      const tp = trunkGeo.attributes.position;
-      for (let i = 0; i < tp.count; i++) {
-        const t = THREE.MathUtils.clamp(tp.getY(i) / height, 0, 1);
-        const off = lean * t * t * height * 0.32;
-        tp.setX(i, tp.getX(i) + Math.cos(leanAngle) * off);
-        tp.setZ(i, tp.getZ(i) + Math.sin(leanAngle) * off);
-      }
-      trunkGeo.computeVertexNormals();
-      disposables.push(trunkGeo);
-      const trunk = new THREE.Mesh(trunkGeo, trunkMat);
-      trunk.castShadow = useShadows;
-      g.add(trunk);
-      const crown = new THREE.Group();
-      crown.position.set(
-        Math.cos(leanAngle) * lean * height * 0.32,
-        height,
-        Math.sin(leanAngle) * lean * height * 0.32
-      );
-      const frondCount = 10;
-      for (let i = 0; i < frondCount; i++) {
-        const frond = new THREE.Mesh(frondGeo, i % 2 === 0 ? frondMat : frondMat2);
-        frond.rotation.y = (i / frondCount) * Math.PI * 2 + (i % 3) * 0.18;
-        crown.add(frond);
-      }
-      const nutGeo = new THREE.SphereGeometry(0.1, 8, 6);
-      disposables.push(nutGeo);
-      for (let i = 0; i < 3; i++) {
-        const nut = new THREE.Mesh(nutGeo, dateMat);
-        const a = (i / 3) * Math.PI * 2;
-        nut.position.set(Math.cos(a) * 0.16, -0.12, Math.sin(a) * 0.16);
-        crown.add(nut);
-      }
-      g.add(crown);
-      return g;
-    };
-
-    const palmSpots: Array<[number, number, number, number, number]> = [
-      [-7.4, 0.2, 4.6, 0.5, 0.9],
-      [6.8, 1.8, 5.2, 0.45, 2.4],
-      [-7.6, -2.5, 5.8, 0.35, 1.4],
-      [8.2, -1.5, 4.4, 0.55, 2.9],
-      [-4.2, -5.5, 3.8, 0.6, 1.1],
-      [6.5, -6.5, 5.0, 0.4, 2.2],
-    ];
-    for (const [x, z, h, lean, ang] of palmSpots) {
-      const palm = buildPalm(h, lean, ang);
-      palm.position.set(x, 0, z);
-      scene.add(palm);
-    }
-
-    // Oasis pond with sandy rim, rocks and grass tufts
-    const pondMat = new THREE.MeshStandardMaterial({ color: 0x2f7fa8, roughness: 0.12, metalness: 0.5, envMapIntensity: 1.5 });
-    const pondGeo = new THREE.CircleGeometry(2.2, 36);
-    pondGeo.rotateX(-Math.PI / 2);
-    disposables.push(pondMat, pondGeo);
-    const pond = new THREE.Mesh(pondGeo, pondMat);
-    pond.position.set(-4.3, 0.07, 1.0);
-    scene.add(pond);
-    const rimGeo = new THREE.TorusGeometry(2.2, 0.22, 8, 36);
-    rimGeo.rotateX(Math.PI / 2);
-    disposables.push(rimGeo);
-    const pondRim = new THREE.Mesh(rimGeo, sandMat);
-    pondRim.scale.set(1, 0.45, 1);
-    pondRim.position.set(-4.3, 0.05, 1.0);
-    scene.add(pondRim);
-
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x9c7a55, roughness: 1, flatShading: true });
-    disposables.push(rockMat);
-    const rockSpots: Array<[number, number, number, number]> = [
-      [2.6, 0.9, 0.8, 1.2], [6.9, -1.8, 0.6, 2.4], [-3.4, 1.2, 0.7, 0.6], [3.4, -3.2, 0.5, 3.4], [-6.2, -0.8, 0.9, 2.0],
-    ];
-    for (const [x, z, s, rot] of rockSpots) {
-      const geo = new THREE.IcosahedronGeometry(0.5, 0);
-      disposables.push(geo);
-      const rock = new THREE.Mesh(geo, rockMat);
-      rock.position.set(x, 0.18 * s, z);
-      rock.scale.set(s, s * 0.62, s * 0.85);
-      rock.rotation.y = rot;
-      rock.castShadow = useShadows;
-      rock.receiveShadow = true;
-      scene.add(rock);
-    }
-
-    const tuftMat = new THREE.MeshStandardMaterial({ color: 0x5d8a3c, roughness: 1 });
-    const tuftGeo = new THREE.ConeGeometry(0.17, 0.55, 6);
-    disposables.push(tuftMat, tuftGeo);
-    for (let i = 0; i < 10; i++) {
-      const a = (i / 10) * Math.PI * 2 + 0.3;
-      const tuft = new THREE.Mesh(tuftGeo, tuftMat);
-      tuft.position.set(-4.3 + Math.cos(a) * 2.5, 0.24, 1.0 + Math.sin(a) * 2.5);
-      tuft.rotation.z = Math.cos(a) * 0.18;
-      scene.add(tuft);
-    }
-
-    // Sandstone terrace the hero stands on (same spot as the old rooftop deck)
-    const heroDeck: Platform = {
-      id: 'title-hero-deck',
-      x: 40,
-      y: 260,
-      w: 360,
-      h: 220,
-      style: 'stah',
-      color: '#c98d54',
-      hasDish: false,
-      hasPlant: true,
-      hasLaundry: true,
-      hasNeonSign: 'amber',
-    };
-    const heroBuilt = buildPlatformMesh(heroDeck, 360, textures, profile.propDensity);
-    heroBuilt.group.position.set(4.1, -0.35, 6.1);
-    heroBuilt.group.rotation.y = -0.22;
-    disposables.push(...heroBuilt.disposables);
-    scene.add(heroBuilt.group);
-
-    // 3D Arabic "الزنقة" Backdrop strictly BEHIND the hero character (z=3.9 < hero z=7.2)
+    // 3D "M2JOJ" Backdrop strictly BEHIND the hero character (z=3.9 < hero z=7.2)
     const titleCanvas = document.createElement('canvas');
     titleCanvas.width = 1280;
     titleCanvas.height = 440;
@@ -455,14 +191,14 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
     titleTexture.colorSpace = THREE.SRGBColorSpace;
     titleTexture.anisotropy = maxAniso;
 
-    const drawArabicTitle = () => {
+    const drawTitleText = () => {
       if (!titleCtx) return;
       titleCtx.clearRect(0, 0, titleCanvas.width, titleCanvas.height);
       titleCtx.save();
-      titleCtx.direction = 'rtl';
+      titleCtx.direction = 'ltr';
       titleCtx.textAlign = 'center';
       titleCtx.textBaseline = 'middle';
-      titleCtx.font = '900 250px "Cairo", "Segoe UI", Tahoma, sans-serif';
+      titleCtx.font = '900 320px "Barlow Condensed", "Cairo", sans-serif';
 
       // Soft golden sunset glow behind letters
       titleCtx.shadowColor = 'rgba(249, 115, 22, 0.72)';
@@ -473,7 +209,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       titleCtx.lineJoin = 'round';
       titleCtx.lineWidth = 22;
       titleCtx.strokeStyle = '#3b1605';
-      titleCtx.strokeText('الزنقة', titleCanvas.width / 2, titleCanvas.height / 2 + 12);
+      titleCtx.strokeText('M2JOJ', titleCanvas.width / 2, titleCanvas.height / 2 + 12);
 
       // Warm Moroccan gold vertical gradient fill
       titleCtx.shadowColor = 'transparent';
@@ -482,19 +218,19 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       grad.addColorStop(0.52, '#fde68a');
       grad.addColorStop(1, '#ea580c');
       titleCtx.fillStyle = grad;
-      titleCtx.fillText('الزنقة', titleCanvas.width / 2, titleCanvas.height / 2 + 12);
+      titleCtx.fillText('M2JOJ', titleCanvas.width / 2, titleCanvas.height / 2 + 12);
       titleCtx.restore();
       titleTexture.needsUpdate = true;
     };
-    drawArabicTitle();
+    drawTitleText();
 
     // Re-draw once Cairo webfont finishes loading so Arabic shaping is razor-sharp
     let fontsCancelled = false;
     if (typeof document !== 'undefined' && document.fonts?.load) {
       void document.fonts
-        .load('900 250px "Cairo"')
+        .load('900 320px "Barlow Condensed"')
         .then(() => {
-          if (!fontsCancelled) drawArabicTitle();
+          if (!fontsCancelled) drawTitleText();
         })
         .catch(() => {});
     }
@@ -566,11 +302,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
     // Disabled (and eased back to the default framing) while companions stand in the lobby.
     const ORBIT_PIVOT = { x: 0.8, y: 3.7, z: 6.0 };
     // Palm crowns / water tank / antenna mast volumes the orbit camera must stay out of [x, z, radius, topY]
-    const ORBIT_OBSTACLES: Array<[number, number, number, number]> = [
-      [-7.4, 0.2, 1.3, 7], [6.8, 1.8, 1.3, 7.5], [-7.6, -2.5, 1.3, 8], [8.2, -1.5, 1.3, 7],
-      [-4.2, -5.5, 1.2, 6.5], [6.5, -6.5, 1.2, 7.5],
-      [1.27, 3.9, 0.85, 4.4], [7.8, 5.16, 0.55, 4.8],
-    ];
+    const ORBIT_OBSTACLES: Array<[number, number, number, number]> = [];
     let orbitYawT = 0, orbitYaw = 0;
     let orbitDragging = false, orbitPointerId = -1, orbitLastX = 0, orbitCursor = '';
     let swayAmt = 1; // smoothed cinematic sway: 0 in solo (rock-steady camera), 1 with companions
@@ -840,9 +572,9 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       heroRig.dispose();
       for (const entry of companionRigs.values()) entry.rig.dispose();
       titleTexture.dispose();
+      blobTexture.dispose();
       for (const e of echoes) e.dispose();
       for (const d of disposables) d.dispose();
-      sky.dispose();
       textures.dispose();
       envTarget?.dispose();
       if (composer) composer.dispose();
@@ -883,7 +615,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
             opacity: 0.92,
           }}
         >
-          الزنقة
+          M2JOJ
         </div>
       </div>
     );
@@ -895,8 +627,11 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       aria-hidden="true"
       className="fixed inset-0 z-0 pointer-events-auto"
       style={{
-        background:
-          'linear-gradient(180deg, #241243 0%, #6d2f5e 45%, #d95f38 80%, #b85c38 100%)',
+        backgroundImage: 'url(/assets/images/lobby-village.jpg)',
+        backgroundSize: 'cover',
+        backgroundPosition: 'center 38%',
+        backgroundRepeat: 'no-repeat',
+        backgroundColor: '#7fb2dd',
       }}
     />
   );
