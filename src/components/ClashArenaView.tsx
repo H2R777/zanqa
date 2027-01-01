@@ -1840,14 +1840,17 @@ export function ClashArenaView({
           edgesRef.current.icePressed = false;
           if (p.alive && p.knockdownTimer <= 0) {
             const myId = sq.memberId ?? 'local';
-            const yaw = p.yaw;
+            // Place in front of where the camera looks, based on the terrain
+            // surface there. (Previously Y was clamped to <=3, which buried
+            // the wall underground on Verdant where elevations are 20-80m.)
+            const yaw = camYawRef.current;
             const fx = Math.sin(yaw);
             const fz = Math.cos(yaw);
             const wx = p.x + fx * 1.7;
             const wz = p.z + fz * 1.7;
-            const wy = Math.max(0, Math.min(p.y, 3));
             const clampedX = Math.max(-arenaMap.halfW + ICE_WALL_WIDTH / 2, Math.min(arenaMap.halfW - ICE_WALL_WIDTH / 2, wx));
             const clampedZ = Math.max(-arenaMap.halfD + ICE_WALL_WIDTH / 2, Math.min(arenaMap.halfD - ICE_WALL_WIDTH / 2, wz));
+            const wy = arenaMap.groundY ? arenaMap.groundY(clampedX, clampedZ) : p.y;
             const iceId = `ice-${myId}-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
             iceWallsRef.current.push({ id: iceId, ownerId: myId, x: clampedX, y: wy, z: clampedZ, yaw });
             const mine = iceWallsRef.current.filter((w) => w.ownerId === myId);
