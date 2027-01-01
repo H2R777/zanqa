@@ -11,31 +11,28 @@ import { createGameTextures, createSkyDome } from '../game3d/textures';
 import {
   RunnerRig,
   animateRunnerRig,
-  applyPbr,
   buildEchoBeacon,
   buildPlatformMesh,
   buildRunnerRig,
   createExternalRig,
   ensureExternalCharacters,
   getExternalTemplate,
-  buildSkylineCluster,
-  createCatenaryCable,
 } from '../game3d/models';
 import { LevelPalette, Platform } from '../game/levels';
 import { buildWeaponMesh } from '../game3d/arenaModels';
 
 const TITLE_PALETTE: LevelPalette = {
-  skyStops: ['#181030', '#3d1d4a', '#a84448', '#f59e56'],
-  farBuilding: '#261a38',
-  midBuilding: '#3d2642',
+  skyStops: ['#241243', '#6d2f5e', '#d95f38', '#ffb347'],
+  farBuilding: '#7a4a2c',
+  midBuilding: '#96603a',
   windowGlow: '#ffd88a',
-  sunInner: '#fff4d4',
+  sunInner: '#fff3cf',
   sunMid: '#ffb74d',
   sunOuter: '#f97316',
-  fogHex: '#5a2d4a',
-  keyHex: '#ffc078',
-  hemiSkyHex: '#a5b4fc',
-  hemiGroundHex: '#6b3648',
+  fogHex: '#e08a52',
+  keyHex: '#ffb066',
+  hemiSkyHex: '#ffd9b0',
+  hemiGroundHex: '#b07a4a',
 };
 
 interface TitleScene3DProps {
@@ -111,7 +108,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       container.appendChild(renderer.domElement);
 
       const scene = new THREE.Scene();
-      scene.fog = new THREE.FogExp2(new THREE.Color(TITLE_PALETTE.fogHex), 0.015);
+      scene.fog = new THREE.FogExp2(new THREE.Color(TITLE_PALETTE.fogHex), 0.009);
 
       try {
         const pmrem = new THREE.PMREMGenerator(renderer);
@@ -122,7 +119,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
         envTarget = null;
       }
 
-      const sunDir = new THREE.Vector3(-0.35, 0.22, -1.0).normalize();
+      const sunDir = new THREE.Vector3(-0.28, 0.1, -1.0).normalize();
       const sky = createSkyDome(TITLE_PALETTE.skyStops, sunDir);
       scene.add(sky.mesh);
 
@@ -139,7 +136,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
     scene.add(hemi);
 
     const sun = new THREE.DirectionalLight(new THREE.Color(TITLE_PALETTE.keyHex), 2.75);
-    sun.position.set(-14, 14, -18);
+    sun.position.set(-9, 6.5, -20);
     if (useShadows) {
       sun.castShadow = true;
       sun.shadow.mapSize.set(profile.shadowMapSize, profile.shadowMapSize);
@@ -166,13 +163,270 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
     const textures = createGameTextures(maxAniso, profile.textureSize, profile.normalMaps);
     const disposables: Array<THREE.BufferGeometry | THREE.Material> = [];
 
-    // Layered Moroccan Medina skyline with domes, minarets, antennas & sagging cables
-    const skyline = buildSkylineCluster(44, TITLE_PALETTE, textures, profile.propDensity);
-    skyline.group.position.set(-22, -2.5, -2);
-    disposables.push(...skyline.disposables);
-    scene.add(skyline.group);
+    // ── Golden Oasis backdrop: sand sea, kasbah fortress, palms & pond ──
+    const sandMat = new THREE.MeshStandardMaterial({ color: 0xda9750, roughness: 1, metalness: 0 });
+    disposables.push(sandMat);
+    const groundGeo = new THREE.CircleGeometry(130, 48);
+    groundGeo.rotateX(-Math.PI / 2);
+    disposables.push(groundGeo);
+    const sandGround = new THREE.Mesh(groundGeo, sandMat);
+    sandGround.position.set(0, 0, -18);
+    sandGround.receiveShadow = true;
+    scene.add(sandGround);
 
-    // Foreground Rooftop Terrace ("Stah") overlooking the skyline
+    // Rolling dune ridges fading into the warm haze
+    const makeDune = (w: number, d: number, h: number, color: number, seed: number) => {
+      const geo = new THREE.PlaneGeometry(w, d, 56, 18);
+      geo.rotateX(-Math.PI / 2);
+      const pos = geo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const z = pos.getZ(i);
+        const ridge = Math.exp(-Math.pow(z / (d * 0.3), 2));
+        const wob = 0.74 + 0.26 * Math.sin(x * 0.11 + seed) + 0.12 * Math.sin(x * 0.033 + seed * 2.7);
+        pos.setY(i, h * ridge * wob - 0.5);
+      }
+      geo.computeVertexNormals();
+      disposables.push(geo);
+      const mat = new THREE.MeshStandardMaterial({ color, roughness: 1, metalness: 0 });
+      disposables.push(mat);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.receiveShadow = true;
+      return mesh;
+    };
+    const duneFar = makeDune(280, 80, 17, 0xcf8448, 1.7);
+    duneFar.position.set(-6, -0.4, -58);
+    scene.add(duneFar);
+    const duneLeft = makeDune(180, 48, 9, 0xd89454, 4.2);
+    duneLeft.position.set(-38, -0.3, -30);
+    duneLeft.rotation.y = 0.45;
+    scene.add(duneLeft);
+    const duneRight = makeDune(180, 48, 8, 0xd28e4e, 8.9);
+    duneRight.position.set(40, -0.3, -27);
+    duneRight.rotation.y = -0.5;
+    scene.add(duneRight);
+    const duneNear = makeDune(150, 30, 4.2, 0xdd9a50, 2.6);
+    duneNear.position.set(2, -0.5, -17);
+    scene.add(duneNear);
+
+    // Moroccan kasbah: tapered mud-brick towers with stepped merlon crowns
+    const mudMat = new THREE.MeshStandardMaterial({ map: textures.plaster.map, color: 0xd09a5f, roughness: 0.95 });
+    const mudDarkMat = new THREE.MeshStandardMaterial({ color: 0xa9743f, roughness: 1 });
+    const doorMat = new THREE.MeshStandardMaterial({ color: 0x4a2b12, roughness: 0.9 });
+    const litWindowMat = new THREE.MeshStandardMaterial({
+      color: 0x3a2408, emissive: new THREE.Color('#ffb74d'), emissiveIntensity: 1.6, roughness: 0.6,
+    });
+    disposables.push(mudMat, mudDarkMat, doorMat, litWindowMat);
+
+    const addMerlons = (parent: THREE.Group, cx: number, cz: number, w: number, d: number, topY: number, mat: THREE.Material) => {
+      const geo = new THREE.BoxGeometry(0.34, 0.44, 0.2);
+      disposables.push(geo);
+      const step = 0.64;
+      for (let x = -w / 2 + 0.32; x <= w / 2 - 0.31; x += step) {
+        for (const zz of [-d / 2 + 0.07, d / 2 - 0.07]) {
+          const m = new THREE.Mesh(geo, mat);
+          m.position.set(cx + x, topY + 0.22, cz + zz);
+          parent.add(m);
+        }
+      }
+      for (let z = -d / 2 + 0.6; z <= d / 2 - 0.59; z += step) {
+        for (const xx of [-w / 2 + 0.07, w / 2 - 0.07]) {
+          const m = new THREE.Mesh(geo, mat);
+          m.rotation.y = Math.PI / 2;
+          m.position.set(cx + xx, topY + 0.22, cz + z);
+          parent.add(m);
+        }
+      }
+    };
+
+    const addKasbahTower = (parent: THREE.Group, x: number, z: number, w: number, h: number, mat: THREE.Material) => {
+      const geo = new THREE.CylinderGeometry(w * 0.62, w * 0.72, h, 4, 1);
+      geo.rotateY(Math.PI / 4);
+      disposables.push(geo);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, h / 2, z);
+      mesh.castShadow = useShadows;
+      mesh.receiveShadow = true;
+      parent.add(mesh);
+      addMerlons(parent, x, z, w * 0.9, w * 0.9, h, mat);
+    };
+
+    const buildKasbah = () => {
+      const g = new THREE.Group();
+      const wallFB = new THREE.BoxGeometry(6.4, 3.4, 0.55);
+      disposables.push(wallFB);
+      for (const zz of [-2.15, 2.15]) {
+        const wall = new THREE.Mesh(wallFB, mudDarkMat);
+        wall.position.set(0, 1.7, zz);
+        wall.castShadow = useShadows;
+        wall.receiveShadow = true;
+        g.add(wall);
+      }
+      const wallLR = new THREE.BoxGeometry(0.55, 3.4, 4.4);
+      disposables.push(wallLR);
+      for (const xx of [-3.15, 3.15]) {
+        const wall = new THREE.Mesh(wallLR, mudDarkMat);
+        wall.position.set(xx, 1.7, 0);
+        wall.castShadow = useShadows;
+        wall.receiveShadow = true;
+        g.add(wall);
+      }
+      addKasbahTower(g, -3.15, -2.15, 2.1, 4.8, mudMat);
+      addKasbahTower(g, 3.15, -2.15, 2.1, 4.8, mudMat);
+      addKasbahTower(g, -3.15, 2.15, 2.1, 5.2, mudMat);
+      addKasbahTower(g, 3.15, 2.15, 2.1, 5.2, mudMat);
+      addKasbahTower(g, 0, -1.1, 3.0, 7.4, mudMat);
+      const doorGeo = new THREE.BoxGeometry(1.05, 1.6, 0.12);
+      disposables.push(doorGeo);
+      const door = new THREE.Mesh(doorGeo, doorMat);
+      door.position.set(0, 0.8, 2.46);
+      g.add(door);
+      const winGeo = new THREE.BoxGeometry(0.26, 0.36, 0.08);
+      disposables.push(winGeo);
+      const winPos: Array<[number, number, number]> = [
+        [-0.6, 4.4, 0.42], [0.6, 4.4, 0.42], [0, 5.7, 0.42],
+        [-3.15, 3.4, 3.24], [3.15, 3.8, 3.24],
+        [-1.85, 2.2, 2.47], [1.85, 2.5, 2.47],
+      ];
+      for (const [x, y, z] of winPos) {
+        const win = new THREE.Mesh(winGeo, litWindowMat);
+        win.position.set(x, y, z);
+        g.add(win);
+      }
+      return g;
+    };
+
+    const kasbahMain = buildKasbah();
+    kasbahMain.position.set(-10.5, 0, -16);
+    kasbahMain.rotation.y = 0.38;
+    kasbahMain.scale.setScalar(1.2);
+    scene.add(kasbahMain);
+    const kasbahFar = buildKasbah();
+    kasbahFar.position.set(15, 0, -27);
+    kasbahFar.rotation.y = -0.3;
+    kasbahFar.scale.setScalar(0.85);
+    scene.add(kasbahFar);
+
+    // Date palms framing the terrace
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x8a5a33, roughness: 1 });
+    const frondMat = new THREE.MeshStandardMaterial({ color: 0x4f7f36, roughness: 0.9, side: THREE.DoubleSide });
+    const frondMat2 = new THREE.MeshStandardMaterial({ color: 0x649544, roughness: 0.9, side: THREE.DoubleSide });
+    const dateMat = new THREE.MeshStandardMaterial({ color: 0xd98a2b, roughness: 0.7 });
+    disposables.push(trunkMat, frondMat, frondMat2, dateMat);
+
+    const frondGeo = new THREE.PlaneGeometry(0.36, 2.5, 1, 8);
+    frondGeo.rotateX(-Math.PI / 2);
+    frondGeo.translate(0, 0, -1.25);
+    {
+      const fp = frondGeo.attributes.position;
+      for (let i = 0; i < fp.count; i++) {
+        const t = THREE.MathUtils.clamp(-fp.getZ(i) / 2.5, 0, 1);
+        fp.setX(i, fp.getX(i) * (1 - t * 0.78));
+        fp.setY(i, t * 2.5 * 0.34 - t * t * 1.05);
+      }
+      frondGeo.computeVertexNormals();
+    }
+    disposables.push(frondGeo);
+
+    const buildPalm = (height: number, lean: number, leanAngle: number) => {
+      const g = new THREE.Group();
+      const trunkGeo = new THREE.CylinderGeometry(0.09, 0.17, height, 7, 6);
+      trunkGeo.translate(0, height / 2, 0);
+      const tp = trunkGeo.attributes.position;
+      for (let i = 0; i < tp.count; i++) {
+        const t = THREE.MathUtils.clamp(tp.getY(i) / height, 0, 1);
+        const off = lean * t * t * height * 0.32;
+        tp.setX(i, tp.getX(i) + Math.cos(leanAngle) * off);
+        tp.setZ(i, tp.getZ(i) + Math.sin(leanAngle) * off);
+      }
+      trunkGeo.computeVertexNormals();
+      disposables.push(trunkGeo);
+      const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+      trunk.castShadow = useShadows;
+      g.add(trunk);
+      const crown = new THREE.Group();
+      crown.position.set(
+        Math.cos(leanAngle) * lean * height * 0.32,
+        height,
+        Math.sin(leanAngle) * lean * height * 0.32
+      );
+      const frondCount = 10;
+      for (let i = 0; i < frondCount; i++) {
+        const frond = new THREE.Mesh(frondGeo, i % 2 === 0 ? frondMat : frondMat2);
+        frond.rotation.y = (i / frondCount) * Math.PI * 2 + (i % 3) * 0.18;
+        crown.add(frond);
+      }
+      const nutGeo = new THREE.SphereGeometry(0.1, 8, 6);
+      disposables.push(nutGeo);
+      for (let i = 0; i < 3; i++) {
+        const nut = new THREE.Mesh(nutGeo, dateMat);
+        const a = (i / 3) * Math.PI * 2;
+        nut.position.set(Math.cos(a) * 0.16, -0.12, Math.sin(a) * 0.16);
+        crown.add(nut);
+      }
+      g.add(crown);
+      return g;
+    };
+
+    const palmSpots: Array<[number, number, number, number, number]> = [
+      [-6.3, 1.4, 4.6, 0.5, 0.9],
+      [5.8, 3.2, 5.2, 0.45, 2.4],
+      [-7.6, -2.5, 5.8, 0.35, 1.4],
+      [8.2, -1.5, 4.4, 0.55, 2.9],
+      [-4.2, -5.5, 3.8, 0.6, 1.1],
+      [6.5, -6.5, 5.0, 0.4, 2.2],
+    ];
+    for (const [x, z, h, lean, ang] of palmSpots) {
+      const palm = buildPalm(h, lean, ang);
+      palm.position.set(x, 0, z);
+      scene.add(palm);
+    }
+
+    // Oasis pond with sandy rim, rocks and grass tufts
+    const pondMat = new THREE.MeshStandardMaterial({ color: 0x2f7fa8, roughness: 0.12, metalness: 0.5, envMapIntensity: 1.5 });
+    const pondGeo = new THREE.CircleGeometry(2.2, 36);
+    pondGeo.rotateX(-Math.PI / 2);
+    disposables.push(pondMat, pondGeo);
+    const pond = new THREE.Mesh(pondGeo, pondMat);
+    pond.position.set(-4.3, 0.07, 1.0);
+    scene.add(pond);
+    const rimGeo = new THREE.TorusGeometry(2.2, 0.22, 8, 36);
+    rimGeo.rotateX(Math.PI / 2);
+    disposables.push(rimGeo);
+    const pondRim = new THREE.Mesh(rimGeo, sandMat);
+    pondRim.scale.set(1, 0.45, 1);
+    pondRim.position.set(-4.3, 0.05, 1.0);
+    scene.add(pondRim);
+
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x9c7a55, roughness: 1, flatShading: true });
+    disposables.push(rockMat);
+    const rockSpots: Array<[number, number, number, number]> = [
+      [2.6, 0.9, 0.8, 1.2], [6.9, -1.8, 0.6, 2.4], [-3.4, 1.2, 0.7, 0.6], [3.4, -3.2, 0.5, 3.4], [-6.2, -0.8, 0.9, 2.0],
+    ];
+    for (const [x, z, s, rot] of rockSpots) {
+      const geo = new THREE.IcosahedronGeometry(0.5, 0);
+      disposables.push(geo);
+      const rock = new THREE.Mesh(geo, rockMat);
+      rock.position.set(x, 0.18 * s, z);
+      rock.scale.set(s, s * 0.62, s * 0.85);
+      rock.rotation.y = rot;
+      rock.castShadow = useShadows;
+      rock.receiveShadow = true;
+      scene.add(rock);
+    }
+
+    const tuftMat = new THREE.MeshStandardMaterial({ color: 0x5d8a3c, roughness: 1 });
+    const tuftGeo = new THREE.ConeGeometry(0.17, 0.55, 6);
+    disposables.push(tuftMat, tuftGeo);
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + 0.3;
+      const tuft = new THREE.Mesh(tuftGeo, tuftMat);
+      tuft.position.set(-4.3 + Math.cos(a) * 2.5, 0.24, 1.0 + Math.sin(a) * 2.5);
+      tuft.rotation.z = Math.cos(a) * 0.18;
+      scene.add(tuft);
+    }
+
+    // Sandstone terrace the hero stands on (same spot as the old rooftop deck)
     const heroDeck: Platform = {
       id: 'title-hero-deck',
       x: 40,
@@ -180,82 +434,17 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       w: 360,
       h: 220,
       style: 'stah',
-      color: '#c98562',
-      hasDish: true,
+      color: '#c98d54',
+      hasDish: false,
       hasPlant: true,
       hasLaundry: true,
-      hasNeonSign: 'cyan',
+      hasNeonSign: 'amber',
     };
     const heroBuilt = buildPlatformMesh(heroDeck, 360, textures, profile.propDensity);
     heroBuilt.group.position.set(4.1, -0.35, 6.1);
     heroBuilt.group.rotation.y = -0.22;
     disposables.push(...heroBuilt.disposables);
     scene.add(heroBuilt.group);
-
-    // Opposite left rooftop with curved scalloped awning for rich architectural framing
-    const leftDeck: Platform = {
-      id: 'title-left-deck',
-      x: 0,
-      y: 240,
-      w: 280,
-      h: 240,
-      style: 'stah',
-      color: '#a86454',
-      hasNeonSign: 'pink',
-      hasPlant: true,
-    };
-    const leftBuilt = buildPlatformMesh(leftDeck, 360, textures, profile.propDensity);
-    leftBuilt.group.position.set(-6.2, -1.1, 0.5);
-    leftBuilt.group.rotation.y = 0.28;
-    disposables.push(...leftBuilt.disposables);
-    scene.add(leftBuilt.group);
-
-    const awningPlat: Platform = {
-      id: 'title-awning',
-      x: 0,
-      y: 0,
-      w: 180,
-      h: 22,
-      style: 'awning',
-      color: '#be123c',
-    };
-    const awningBuilt = buildPlatformMesh(awningPlat, 360, textures, profile.propDensity);
-    awningBuilt.group.position.set(-2.6, 1.45, 2.2);
-    awningBuilt.group.rotation.y = 0.24;
-    disposables.push(...awningBuilt.disposables);
-    scene.add(awningBuilt.group);
-
-    // Overhead sagging street cable anchored cleanly to rooftop masts on both sides
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.4 });
-    const cableMat = new THREE.MeshBasicMaterial({ color: 0x161124 });
-    const mastGeo = new THREE.CylinderGeometry(0.04, 0.055, 3.6, 8);
-    disposables.push(poleMat, cableMat, mastGeo);
-    const mastLeft = new THREE.Mesh(mastGeo, poleMat);
-    mastLeft.position.set(-7.8, 5.0, -4.6);
-    const mastRight = new THREE.Mesh(mastGeo, poleMat);
-    mastRight.position.set(8.6, 5.4, -3.4);
-    scene.add(mastLeft, mastRight);
-
-    const cableA = createCatenaryCable(
-      new THREE.Vector3(-7.8, 6.65, -4.6),
-      new THREE.Vector3(8.6, 7.05, -3.4),
-      0.7,
-      cableMat,
-      0.02
-    );
-    disposables.push(cableA.geometry);
-    scene.add(cableA.mesh);
-
-    // Subtle glowing brass rail accents on foreground deck
-    const trimMat = new THREE.MeshStandardMaterial({
-      color: 0xfbbf24,
-      emissive: new THREE.Color(0xf59e0b),
-      emissiveIntensity: 0.45,
-      metalness: 0.65,
-      roughness: 0.3,
-    });
-    applyPbr(trimMat, textures.metal);
-    disposables.push(trimMat);
 
     // 3D Arabic "الزنقة" Backdrop strictly BEHIND the hero character (z=3.9 < hero z=7.2)
     const titleCanvas = document.createElement('canvas');
@@ -369,6 +558,41 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       scene.add(e.group);
     }
 
+    // Solo lobby orbit: drag to rotate the camera around the hero.
+    // Disabled (and eased back to the default framing) while companions stand in the lobby.
+    const ORBIT_PIVOT = { x: 0.8, y: 3.7, z: 6.0 };
+    let orbitYawT = 0, orbitPitchT = 0, orbitYaw = 0, orbitPitch = 0;
+    let orbitDragging = false, orbitPointerId = -1, orbitLastX = 0, orbitLastY = 0, orbitCursor = '';
+    // Listeners live on window because the lobby overlay (lobby-body, z-10)
+    // sits above the canvas; drags starting on UI controls/modals are ignored.
+    const onOrbitDown = (e: PointerEvent) => {
+      if (companionsRef.current.length > 0) return;
+      const t = e.target as HTMLElement | null;
+      if (t?.closest('button, a, input, select, textarea, [role="button"], [role="dialog"], [data-testid*="modal"]')) return;
+      orbitDragging = true;
+      orbitPointerId = e.pointerId;
+      orbitLastX = e.clientX;
+      orbitLastY = e.clientY;
+    };
+    const onOrbitMove = (e: PointerEvent) => {
+      if (!orbitDragging || e.pointerId !== orbitPointerId) return;
+      const dx = e.clientX - orbitLastX;
+      const dy = e.clientY - orbitLastY;
+      orbitLastX = e.clientX;
+      orbitLastY = e.clientY;
+      orbitYawT = THREE.MathUtils.clamp(orbitYawT + dx * 0.0045, -1.15, 1.15);
+      orbitPitchT = THREE.MathUtils.clamp(orbitPitchT - dy * 0.0032, -0.32, 0.55);
+    };
+    const onOrbitEnd = (e: PointerEvent) => {
+      if (e.pointerId !== orbitPointerId) return;
+      orbitDragging = false;
+      orbitPointerId = -1;
+    };
+    window.addEventListener('pointerdown', onOrbitDown);
+    window.addEventListener('pointermove', onOrbitMove);
+    window.addEventListener('pointerup', onOrbitEnd);
+    window.addEventListener('pointercancel', onOrbitEnd);
+
     // Optional subtle bloom post-processing (High preset on real desktop GPUs only)
     let composer: EffectComposer | null = null;
     if (useBloom) {
@@ -451,10 +675,30 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
         // Gentle cinematic handheld drift keeping closer hero + rear "الزنقة" well-framed
         const isPortrait = camera.aspect < 1;
         const camBaseZ = isPortrait ? 16.4 : 11.8;
-        camera.position.x = (isPortrait ? 1.3 : 0.95) + Math.sin(t * 0.22) * 0.68;
-        camera.position.y = (isPortrait ? 4.35 : 4.28) + Math.sin(t * 0.3) * 0.14;
-        camera.position.z = camBaseZ;
-        camera.lookAt(isPortrait ? 0.9 : 0.72, 3.65, 2.8);
+        const soloOrbit = companionsRef.current.length === 0;
+        if (!soloOrbit) { orbitYawT = 0; orbitPitchT = 0; }
+        const orbitLerp = 1 - Math.exp(-dt * (orbitDragging ? 18 : 6));
+        orbitYaw += (orbitYawT - orbitYaw) * orbitLerp;
+        orbitPitch += (orbitPitchT - orbitPitch) * orbitLerp;
+        const desiredCursor = soloOrbit ? (orbitDragging ? 'grabbing' : 'grab') : '';
+        if (desiredCursor !== orbitCursor) { orbitCursor = desiredCursor; document.body.style.cursor = desiredCursor; }
+        const swayScale = soloOrbit ? 1 - Math.min(1, Math.abs(orbitYawT) / 0.7) * 0.8 : 1;
+        const baseX = (isPortrait ? 1.3 : 0.95) + Math.sin(t * 0.22) * 0.68 * swayScale;
+        const baseY = (isPortrait ? 4.35 : 4.28) + Math.sin(t * 0.3) * 0.14 * swayScale;
+        const ox = baseX - ORBIT_PIVOT.x;
+        const oy = baseY - ORBIT_PIVOT.y;
+        const oz = camBaseZ - ORBIT_PIVOT.z;
+        const orbitRadius = Math.max(2, Math.hypot(ox, oy, oz));
+        const yawNow = Math.atan2(ox, oz) + orbitYaw;
+        const elevNow = THREE.MathUtils.clamp(
+          Math.asin(THREE.MathUtils.clamp(oy / orbitRadius, -1, 1)) + orbitPitch, -0.1, 0.9
+        );
+        camera.position.set(
+          ORBIT_PIVOT.x + orbitRadius * Math.cos(elevNow) * Math.sin(yawNow),
+          ORBIT_PIVOT.y + orbitRadius * Math.sin(elevNow),
+          ORBIT_PIVOT.z + orbitRadius * Math.cos(elevNow) * Math.cos(yawNow)
+        );
+        camera.lookAt(ORBIT_PIVOT.x, ORBIT_PIVOT.y + 0.05, ORBIT_PIVOT.z - 0.6);
 
         animateRunnerRig(
           heroRig,
@@ -569,6 +813,11 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       window.removeEventListener('resize', resize);
       glRenderer.domElement.removeEventListener('webglcontextlost', onLost);
       glRenderer.domElement.removeEventListener('webglcontextrestored', onRestored);
+      window.removeEventListener('pointerdown', onOrbitDown);
+      window.removeEventListener('pointermove', onOrbitMove);
+      window.removeEventListener('pointerup', onOrbitEnd);
+      window.removeEventListener('pointercancel', onOrbitEnd);
+      document.body.style.cursor = '';
       heroRig.dispose();
       for (const entry of companionRigs.values()) entry.rig.dispose();
       titleTexture.dispose();
@@ -600,7 +849,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
         className="fixed inset-0 z-0 pointer-events-none flex items-center justify-center overflow-hidden"
         style={{
           background:
-            'radial-gradient(circle at 38% 28%, #ffb74d 0%, #a84448 32%, #3d1d4a 66%, #181030 100%)',
+            'radial-gradient(circle at 38% 28%, #ffd98a 0%, #e0663c 34%, #8a3a6b 68%, #2e1a52 100%)',
         }}
       >
         <div
@@ -625,10 +874,10 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
     <div
       ref={mountRef}
       aria-hidden="true"
-      className="fixed inset-0 z-0 pointer-events-none"
+      className="fixed inset-0 z-0 pointer-events-auto"
       style={{
         background:
-          'linear-gradient(180deg, #181030 0%, #3d1d4a 45%, #a84448 80%, #1a0f2e 100%)',
+          'linear-gradient(180deg, #241243 0%, #6d2f5e 45%, #d95f38 80%, #b85c38 100%)',
       }}
     />
   );

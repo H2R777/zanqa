@@ -110,7 +110,7 @@ export function ZanqaHubLobby({
       data-testid="zanqa-hub-lobby"
       data-selected-mode={selectedGameMode}
       data-gender={account.gender}
-      className="lobby-container bg-gradient-to-b from-[#181030] via-[#5a2d4a] to-[#1a0f2e]"
+      className="lobby-container bg-gradient-to-b from-[#241243] via-[#6d2f5e] to-[#e08a52]"
     >
       {/* Live 3D Moroccan Rooftop Sunset Stage with Gender-Linked Hero Character */}
       <TitleScene3D
@@ -130,6 +130,16 @@ export function ZanqaHubLobby({
             'radial-gradient(circle at 52% 45%, rgba(0,0,0,0) 40%, rgba(10,12,24,0.48) 100%)',
         }}
       />
+
+      {/* Solo-only camera hint: drag the backdrop to orbit around your character */}
+      {squadCompanions.length === 0 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-20 sm:bottom-24 left-1/2 z-[2] -translate-x-1/2 whitespace-nowrap rounded-full bg-black/35 border border-white/15 px-3 py-1 text-[11px] font-bold text-white/85 backdrop-blur-sm select-none"
+        >
+          اسحب لتدوير الكاميرا حول شخصيتك
+        </div>
+      )}
 
       {/* Top-Center Incoming Party Invite Banner */}
       {pendingInvite && (
@@ -212,7 +222,10 @@ export function ZanqaHubLobby({
       </header>
 
       {/* GRID ROW 2: CENTER STAGE (CLEAN ZANQA LOGO IN TOP SKY, UNOBSTRUCTED 3D HERO BELOW) */}
-      <div className="lobby-body relative z-10">
+      <div
+        className="lobby-body relative z-10"
+        style={squadCompanions.length === 0 ? { touchAction: 'none' } : undefined}
+      >
         {/* Left Minimal Action Rail: Deck, Account/Character, Squad */}
         <aside className="flex items-center shrink-0">
           <div className="flex flex-col gap-1.5 bg-[#0f172a]/76 backdrop-blur-md border-y border-r border-white/15 rounded-r-2xl py-2 px-1.5 sm:px-2 shadow-xl">
