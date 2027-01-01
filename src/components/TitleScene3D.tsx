@@ -369,8 +369,8 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
     };
 
     const palmSpots: Array<[number, number, number, number, number]> = [
-      [-6.3, 1.4, 4.6, 0.5, 0.9],
-      [5.8, 3.2, 5.2, 0.45, 2.4],
+      [-7.4, 0.2, 4.6, 0.5, 0.9],
+      [6.8, 1.8, 5.2, 0.45, 2.4],
       [-7.6, -2.5, 5.8, 0.35, 1.4],
       [8.2, -1.5, 4.4, 0.55, 2.9],
       [-4.2, -5.5, 3.8, 0.6, 1.1],
@@ -529,7 +529,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       return rig;
     };
 
-    let heroRig: RunnerRig = makeTitleRig(selectedCharRef.current, true, genderRef.current);
+    let heroRig: RunnerRig = makeTitleRig(selectedCharRef.current, false, genderRef.current);
     heroRig.group.position.set(0.85, 2.42, 7.2);
     heroRig.group.rotation.y = 0;
     heroRig.group.scale.setScalar(1.24);
@@ -565,6 +565,12 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
     // Solo lobby orbit: drag to rotate the camera around the hero.
     // Disabled (and eased back to the default framing) while companions stand in the lobby.
     const ORBIT_PIVOT = { x: 0.8, y: 3.7, z: 6.0 };
+    // Palm crowns / water tank / antenna mast volumes the orbit camera must stay out of [x, z, radius, topY]
+    const ORBIT_OBSTACLES: Array<[number, number, number, number]> = [
+      [-7.4, 0.2, 1.3, 7], [6.8, 1.8, 1.3, 7.5], [-7.6, -2.5, 1.3, 8], [8.2, -1.5, 1.3, 7],
+      [-4.2, -5.5, 1.2, 6.5], [6.5, -6.5, 1.2, 7.5],
+      [1.27, 3.9, 0.85, 4.4], [7.8, 5.16, 0.55, 4.8],
+    ];
     let orbitYawT = 0, orbitPitchT = 0, orbitYaw = 0, orbitPitch = 0;
     let orbitDragging = false, orbitPointerId = -1, orbitLastX = 0, orbitLastY = 0, orbitCursor = '';
     // Listeners live on window because the lobby overlay (lobby-body, z-10)
@@ -584,8 +590,8 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       const dy = e.clientY - orbitLastY;
       orbitLastX = e.clientX;
       orbitLastY = e.clientY;
-      orbitYawT = THREE.MathUtils.clamp(orbitYawT + dx * 0.0045, -1.15, 1.15);
-      orbitPitchT = THREE.MathUtils.clamp(orbitPitchT - dy * 0.0032, -0.32, 0.55);
+      orbitYawT = THREE.MathUtils.clamp(orbitYawT + dx * 0.0045, -0.9, 0.9);
+      orbitPitchT = THREE.MathUtils.clamp(orbitPitchT - dy * 0.0032, -0.22, 0.5);
     };
     const onOrbitEnd = (e: PointerEvent) => {
       if (e.pointerId !== orbitPointerId) return;
@@ -667,7 +673,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       ) {
         scene.remove(heroRig.group);
         heroRig.dispose();
-        heroRig = makeTitleRig(selectedCharRef.current, true, genderRef.current);
+        heroRig = makeTitleRig(selectedCharRef.current, false, genderRef.current);
         heroRig.group.position.set(0.85, 2.42, 7.2);
         heroRig.group.rotation.y = 0;
         heroRig.group.scale.setScalar(1.24);
@@ -694,14 +700,26 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
         const oz = camBaseZ - ORBIT_PIVOT.z;
         const orbitRadius = Math.max(2, Math.hypot(ox, oy, oz));
         const yawNow = Math.atan2(ox, oz) + orbitYaw;
-        const elevNow = THREE.MathUtils.clamp(
-          Math.asin(THREE.MathUtils.clamp(oy / orbitRadius, -1, 1)) + orbitPitch, -0.1, 0.9
-        );
-        camera.position.set(
-          ORBIT_PIVOT.x + orbitRadius * Math.cos(elevNow) * Math.sin(yawNow),
-          ORBIT_PIVOT.y + orbitRadius * Math.sin(elevNow),
-          ORBIT_PIVOT.z + orbitRadius * Math.cos(elevNow) * Math.cos(yawNow)
-        );
+        // Never dip below deck-top height (3.35 world units) anywhere on the orbit
+        const elevFloor = Math.asin(THREE.MathUtils.clamp((3.35 - ORBIT_PIVOT.y) / orbitRadius, -1, 1));
+        const elevNow = Math.max(elevFloor, THREE.MathUtils.clamp(
+          Math.asin(THREE.MathUtils.clamp(oy / orbitRadius, -1, 1)) + orbitPitch, -0.6, 0.9
+        ));
+        let camX = ORBIT_PIVOT.x + orbitRadius * Math.cos(elevNow) * Math.sin(yawNow);
+        const camY = ORBIT_PIVOT.y + orbitRadius * Math.sin(elevNow);
+        let camZ = ORBIT_PIVOT.z + orbitRadius * Math.cos(elevNow) * Math.cos(yawNow);
+        // Push the camera out of palm / tank / mast volumes so orbiting never clips the decor
+        for (const [obX, obZ, obR, obTop] of ORBIT_OBSTACLES) {
+          if (camY >= obTop) continue;
+          const dx = camX - obX, dz = camZ - obZ;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < obR * obR && d2 > 1e-6) {
+            const d = Math.sqrt(d2);
+            camX = obX + (dx / d) * obR;
+            camZ = obZ + (dz / d) * obR;
+          }
+        }
+        camera.position.set(camX, camY, camZ);
         camera.lookAt(ORBIT_PIVOT.x, ORBIT_PIVOT.y + 0.05, ORBIT_PIVOT.z - 0.6);
 
         animateRunnerRig(
