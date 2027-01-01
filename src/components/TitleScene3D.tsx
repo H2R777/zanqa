@@ -298,8 +298,8 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       scene.add(e.group);
     }
 
-    // Solo lobby orbit: drag to rotate the camera around the hero.
-    // Disabled (and eased back to the default framing) while companions stand in the lobby.
+    // Solo lobby turntable: drag left/right to rotate the CHARACTER in place.
+    // The camera stays fixed; hero yaw eases back to front-facing while companions are present.
     const ORBIT_PIVOT = { x: 0.8, y: 3.7, z: 6.0 };
     // Palm crowns / water tank / antenna mast volumes the orbit camera must stay out of [x, z, radius, topY]
     const ORBIT_OBSTACLES: Array<[number, number, number, number]> = [];
@@ -321,7 +321,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       if (!orbitDragging || e.pointerId !== orbitPointerId) return;
       const dx = e.clientX - orbitLastX;
       orbitLastX = e.clientX;
-      orbitYawT = THREE.MathUtils.clamp(orbitYawT + dx * 0.0045, -0.9, 0.9);
+      orbitYawT = THREE.MathUtils.clamp(orbitYawT + dx * 0.0045, -12, 12);
     };
     const onOrbitEnd = (e: PointerEvent) => {
       if (e.pointerId !== orbitPointerId) return;
@@ -429,7 +429,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
         const oy = baseY - ORBIT_PIVOT.y;
         const oz = camBaseZ - ORBIT_PIVOT.z;
         const orbitRadius = Math.max(2, Math.hypot(ox, oy, oz));
-        const yawNow = Math.atan2(ox, oz) + orbitYaw;
+        const yawNow = Math.atan2(ox, oz); // camera fixed: the hero turns, not the camera
         // Never dip below deck-top height (3.35 world units) anywhere on the orbit
         const elevFloor = Math.asin(THREE.MathUtils.clamp((3.35 - ORBIT_PIVOT.y) / orbitRadius, -1, 1));
         const elevNow = Math.max(elevFloor,
@@ -458,7 +458,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
             vy: 0,
             onGround: true,
             facing: 1,
-            yaw: -0.44,
+            yaw: -0.44 + orbitYaw,
             runCycle: 0,
             wallSlideSide: 0,
             vaultTimer: 0,

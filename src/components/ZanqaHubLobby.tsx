@@ -131,16 +131,6 @@ export function ZanqaHubLobby({
         }}
       />
 
-      {/* Solo-only camera hint: drag the backdrop to orbit around your character */}
-      {squadCompanions.length === 0 && (
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute bottom-20 sm:bottom-24 left-1/2 z-[2] -translate-x-1/2 whitespace-nowrap rounded-full bg-black/35 border border-white/15 px-3 py-1 text-[11px] font-bold text-white/85 backdrop-blur-sm select-none"
-        >
-          اسحب لتدوير الكاميرا حول شخصيتك
-        </div>
-      )}
-
       {/* Top-Center Incoming Party Invite Banner */}
       {pendingInvite && (
         <div className="fixed top-14 left-1/2 -translate-x-1/2 z-40 rounded-xl bg-[#0f172a]/95 border border-amber-400/50 px-3.5 py-2 shadow-2xl flex items-center gap-3 backdrop-blur-md">
