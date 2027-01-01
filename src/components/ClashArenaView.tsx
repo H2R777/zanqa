@@ -1742,7 +1742,7 @@ export function ClashArenaView({
       if (modAimbotRef.current && p.alive && !pausedRef.current && !matchOver) {
         const eye = getEyePosition(p);
         let best: ReturnType<typeof collectModEnemies>[number] | null = null;
-        let bestDist = 300; // head-lock range (Verdant engagements are long-range)
+        let bestDist = 1200; // head-lock range: nearest bot anywhere on the big Verdant map
         for (const e of collectModEnemies()) {
           const d = Math.hypot(e.x - p.x, e.z - p.z);
           if (d < bestDist) {
@@ -1929,7 +1929,9 @@ export function ClashArenaView({
           let shotPitch = camPitchRef.current;
           const assistParams = getAimAssistParams(aimLevelRef.current, p.ads);
           let assistAdj: ReturnType<typeof computeAimAssist> | null = null;
-          if (assistParams) {
+          // Mod aimbot already points the camera at the head — don't let the
+          // built-in chest assist bend the shot away from it while firing.
+          if (assistParams && !modAimbotRef.current) {
             const enemies = targets.filter(
               (t) => t.id !== (sq.memberId ?? '') && (p.team === 'ffa' || t.team === 'ffa' || t.team !== p.team)
             );
