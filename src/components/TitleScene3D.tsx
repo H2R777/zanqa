@@ -192,117 +192,33 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
 
     const drawTitleText = () => {
       if (!titleCtx) return;
-      const W = titleCanvas.width;
-      const H = titleCanvas.height;
-      titleCtx.clearRect(0, 0, W, H);
+      titleCtx.clearRect(0, 0, titleCanvas.width, titleCanvas.height);
       titleCtx.save();
       titleCtx.direction = 'ltr';
       titleCtx.textAlign = 'center';
       titleCtx.textBaseline = 'middle';
-
-      const rr = (x: number, y: number, w: number, h: number, r: number) => {
-        titleCtx.beginPath();
-        titleCtx.moveTo(x + r, y);
-        titleCtx.lineTo(x + w - r, y);
-        titleCtx.arcTo(x + w, y, x + w, y + r, r);
-        titleCtx.lineTo(x + w, y + h - r);
-        titleCtx.arcTo(x + w, y + h, x + w - r, y + h, r);
-        titleCtx.lineTo(x + r, y + h);
-        titleCtx.arcTo(x, y + h, x, y + h - r, r);
-        titleCtx.lineTo(x, y + r);
-        titleCtx.arcTo(x, y, x + r, y, r);
-        titleCtx.closePath();
-      };
-
-      const bx = 44, by = 52, bw = W - 88, bh = H - 104;
-
-      // Wooden sign board with a soft shadow so it sits naturally in the village sky.
-      // Warm browns sampled from the painted backdrop houses/roofs.
-      titleCtx.save();
-      titleCtx.shadowColor = 'rgba(26, 15, 3, 0.5)';
-      titleCtx.shadowBlur = 30;
-      titleCtx.shadowOffsetY = 12;
-      rr(bx, by, bw, bh, 26);
-      const wood = titleCtx.createLinearGradient(0, by, 0, by + bh);
-      wood.addColorStop(0, '#a9713a');
-      wood.addColorStop(0.45, '#8a5727');
-      wood.addColorStop(1, '#6b421e');
-      titleCtx.fillStyle = wood;
-      titleCtx.fill();
-      titleCtx.restore();
-
-      // Plank seams, gentle grain and a warm top sheen, clipped to the board.
-      titleCtx.save();
-      rr(bx, by, bw, bh, 26);
-      titleCtx.clip();
-      titleCtx.strokeStyle = 'rgba(46, 26, 8, 0.55)';
-      titleCtx.lineWidth = 5;
-      for (let i = 1; i <= 2; i++) {
-        const py = by + (bh / 3) * i;
-        titleCtx.beginPath();
-        titleCtx.moveTo(bx, py);
-        titleCtx.lineTo(bx + bw, py);
-        titleCtx.stroke();
-      }
-      titleCtx.strokeStyle = 'rgba(58, 34, 10, 0.22)';
-      titleCtx.lineWidth = 3;
-      for (const gy of [0.18, 0.5, 0.82]) {
-        const py = by + bh * gy;
-        titleCtx.beginPath();
-        titleCtx.moveTo(bx + 30, py);
-        titleCtx.bezierCurveTo(bx + bw * 0.35, py - 6, bx + bw * 0.65, py + 6, bx + bw - 30, py);
-        titleCtx.stroke();
-      }
-      const sheen = titleCtx.createLinearGradient(0, by, 0, by + bh * 0.5);
-      sheen.addColorStop(0, 'rgba(255, 225, 170, 0.20)');
-      sheen.addColorStop(1, 'rgba(255, 225, 170, 0)');
-      titleCtx.fillStyle = sheen;
-      titleCtx.fillRect(bx, by, bw, bh);
-      titleCtx.restore();
-
-      // Dark espresso frame + inner gold pinstripe.
-      rr(bx, by, bw, bh, 26);
-      titleCtx.strokeStyle = '#2e1a08';
-      titleCtx.lineWidth = 10;
-      titleCtx.stroke();
-      rr(bx + 14, by + 14, bw - 28, bh - 28, 18);
-      titleCtx.strokeStyle = 'rgba(246, 196, 83, 0.75)';
-      titleCtx.lineWidth = 3;
-      titleCtx.stroke();
-
-      // Corner nails.
-      for (const [nx, ny] of [
-        [bx + 34, by + 34],
-        [bx + bw - 34, by + 34],
-        [bx + 34, by + bh - 34],
-        [bx + bw - 34, by + bh - 34],
-      ] as const) {
-        const nail = titleCtx.createRadialGradient(nx - 2, ny - 2, 1, nx, ny, 9);
-        nail.addColorStop(0, '#e8c88a');
-        nail.addColorStop(1, '#3a2410');
-        titleCtx.fillStyle = nail;
-        titleCtx.beginPath();
-        titleCtx.arc(nx, ny, 8, 0, Math.PI * 2);
-        titleCtx.fill();
-      }
-
-      // Painted cream-to-gold lettering (harmonious with the board + village tones).
       titleCtx.font = '900 320px "Barlow Condensed", "Cairo", sans-serif';
-      titleCtx.shadowColor = 'rgba(46, 26, 8, 0.55)';
-      titleCtx.shadowBlur = 8;
-      titleCtx.shadowOffsetY = 5;
+
+      // Warm golden glow behind the letters (harmonized with the village sunset tones)
+      titleCtx.shadowColor = 'rgba(249, 115, 22, 0.6)';
+      titleCtx.shadowBlur = 34;
+      titleCtx.shadowOffsetY = 8;
+
+      // Thick dark espresso outline
       titleCtx.lineJoin = 'round';
-      titleCtx.lineWidth = 16;
+      titleCtx.lineWidth = 20;
       titleCtx.strokeStyle = '#2e1a08';
-      titleCtx.strokeText('M2JOJ', W / 2, H / 2 + 10);
+      titleCtx.strokeText('M2JOJ', titleCanvas.width / 2, titleCanvas.height / 2 + 12);
+
+      // Cream-to-gold vertical gradient fill
       titleCtx.shadowColor = 'transparent';
-      const gold = titleCtx.createLinearGradient(0, by + 40, 0, by + bh - 40);
-      gold.addColorStop(0, '#fff8e6');
-      gold.addColorStop(0.45, '#ffe9a8');
-      gold.addColorStop(0.78, '#f7b733');
-      gold.addColorStop(1, '#e8890c');
-      titleCtx.fillStyle = gold;
-      titleCtx.fillText('M2JOJ', W / 2, H / 2 + 10);
+      const grad = titleCtx.createLinearGradient(0, 60, 0, titleCanvas.height - 60);
+      grad.addColorStop(0, '#fff8e6');
+      grad.addColorStop(0.45, '#ffe9a8');
+      grad.addColorStop(0.78, '#f7b733');
+      grad.addColorStop(1, '#e8890c');
+      titleCtx.fillStyle = grad;
+      titleCtx.fillText('M2JOJ', titleCanvas.width / 2, titleCanvas.height / 2 + 12);
       titleCtx.restore();
       titleTexture.needsUpdate = true;
     };
@@ -380,7 +296,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       if (!orbitDragging || e.pointerId !== orbitPointerId) return;
       const dx = e.clientX - orbitLastX;
       orbitLastX = e.clientX;
-      orbitYawT = THREE.MathUtils.clamp(orbitYawT + dx * 0.019, -12, 12);
+      orbitYawT = THREE.MathUtils.clamp(orbitYawT + dx * 0.025, -12, 12);
     };
     const onOrbitEnd = (e: PointerEvent) => {
       if (e.pointerId !== orbitPointerId) return;
@@ -476,7 +392,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
         const camBaseZ = isPortrait ? 16.4 : 11.8;
         const soloOrbit = companionsRef.current.length === 0;
         if (!soloOrbit) orbitYawT = 0;
-        const orbitLerp = 1 - Math.exp(-dt * (orbitDragging ? 42 : 15));
+        const orbitLerp = 1 - Math.exp(-dt * (orbitDragging ? 90 : 25));
         orbitYaw += (orbitYawT - orbitYaw) * orbitLerp;
         const desiredCursor = soloOrbit ? (orbitDragging ? 'grabbing' : 'grab') : '';
         if (desiredCursor !== orbitCursor) { orbitCursor = desiredCursor; document.body.style.cursor = desiredCursor; }
