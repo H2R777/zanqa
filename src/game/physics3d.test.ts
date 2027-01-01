@@ -12,7 +12,6 @@ import {
   applyRemotePacket,
   canPush,
   computeCameraRelativeMove,
-  computeSideViewCamera,
   computeThirdPersonCamera,
   convertLevelToArena3D,
   createInitialPlayer3D,
@@ -258,16 +257,3 @@ test('remote interpolator dead-reckons smoothly, wraps angle across PI, and dete
   assert.ok(Math.abs(shortestAngleDelta(interp.yaw, -3.1)) < 0.15, 'interpolated yaw must stay near -PI/+PI');
 });
 
-test('computeSideViewCamera positions camera perpendicular to course forward axis', () => {
-  const arena = convertLevelToArena3D(LEVELS[0]);
-  const player = { x: 4, y: 2, z: 0 };
-  const yaw = Math.PI / 2; // facing +X
-  const chase = computeThirdPersonCamera(player, yaw, 0.1, arena.platforms, 0);
-  const side = computeSideViewCamera(player, yaw, arena.platforms, 0, 7.6, 1.9, 1.4);
-
-  // Chase camera is behind player along -X
-  assert.ok(chase.camX < player.x, 'chase camera should sit behind player');
-  // Side camera sits offset along +Z (perpendicular to +X run direction)
-  assert.ok(Math.abs(side.camZ - player.z) > 2.0, 'side camera should offset perpendicular to run direction');
-  assert.ok(side.lookX > player.x, 'side camera should lead slightly ahead of the runner');
-});

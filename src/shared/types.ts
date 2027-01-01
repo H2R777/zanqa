@@ -163,22 +163,6 @@ export const POSTER_HOTSPOTS: PosterHotspot[] = [
     color: '#F59E0B',
   },
   {
-    id: 'parkour-left',
-    label: 'In-Game Co-Op Runners',
-    detail: 'Squad avatars sprint across sloped Medina lanes with live radio waveform icons hovering above.',
-    x: 22,
-    y: 39,
-    color: '#38BDF8',
-  },
-  {
-    id: 'parkour-right',
-    label: 'Neon Rooftop Parkour',
-    detail: 'Sunset stah walls lit with glowing blue and magenta street art as teammates flank obstacles.',
-    x: 79,
-    y: 33,
-    color: '#F43F5E',
-  },
-  {
     id: 'squad-couch',
     label: 'Connected Across Cities',
     detail: 'Youssef, Mehdi, Amine, and Salma linking mobile touch and gamepads with boom-mic headsets.',
@@ -217,7 +201,7 @@ export type PlayerAnimState =
   | 'crouch'
   | 'prone';
 
-export type GameMode = 'parkour' | 'shoot' | 'bots';
+export type GameMode = 'shoot' | 'bots';
 export type ShootFormat = '1v1' | '2v2' | '4v4' | 'ffa';
 export type TeamId = 'A' | 'B' | 'ffa';
 export type WeaponId = 'ak47' | 'ump45' | 'mp40';

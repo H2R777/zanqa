@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { Bot, Check, Crosshair, Map, X } from 'lucide-react';
 
-export type HubGameMode = 'shoot' | 'parkour' | 'bots';
+export type HubGameMode = 'shoot' | 'bots';
 
 export interface HubModeOption {
   id: HubGameMode;
@@ -26,17 +26,6 @@ export const HUB_MODE_OPTIONS: HubModeOption[] = [
     accentBg: 'from-[#450a0a]/90 via-[#7c2d12]/80 to-[#c2410c]/70',
     accentText: 'text-[#fed7aa]',
     icon: Crosshair,
-  },
-  {
-    id: 'parkour',
-    title: 'Parkour',
-    badge: '8 Courses',
-    subtitle: 'Race across Medina stah rooftops solo or with your squad over live voice.',
-    meta: '1v1 / 2v2 / 4v4 · Friend Rooms',
-    accentBorder: 'border-[#38bdf8]',
-    accentBg: 'from-[#082f49]/90 via-[#0c4a6e]/80 to-[#0369a1]/70',
-    accentText: 'text-[#bae6fd]',
-    icon: Map,
   },
   {
     id: 'bots',

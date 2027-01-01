@@ -61,14 +61,7 @@ const MODE_CTA_META: Record<
     gradient:
       'from-[#4c0519]/95 via-[#9f1239]/95 to-[#ea580c]/95 hover:from-[#881337] hover:via-[#be123c] hover:to-[#f97316] border-[#fb7185] shadow-[0_0_28px_rgba(244,63,94,0.5)]',
   },
-  parkour: {
-    title: 'PARKOUR',
-    subtitle: 'START RUN',
-    symbol: '▲',
-    label: 'Parkour',
-    gradient:
-      'from-[#082f49]/95 via-[#0369a1]/95 to-[#0ea5e9]/95 hover:from-[#0c4a6e] hover:via-[#0284c7] hover:to-[#38bdf8] border-[#7dd3fc] shadow-[0_0_28px_rgba(56,189,248,0.45)]',
-  },  bots: {
+  bots: {
     title: 'BOT ARENA',
     subtitle: 'VERDANT RIDGE',
     symbol: '🤖',

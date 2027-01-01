@@ -700,83 +700,11 @@ export function computeThirdPersonCamera(
   return { camX, camY, camZ, lookX, lookY, lookZ, clipped };
 }
 
-export type ParkourCameraMode = 'chase' | 'side';
-
-/**
- * Computes a side-view profile camera tracking the Parkour run from perpendicular to `camYaw`
- * (with wall pull-in collision safety so nearby walls never occlude the runner).
- */
-export function computeSideViewCamera(
-  player: Pick<Player3DState, 'x' | 'y' | 'z'>,
-  camYaw: number,
-  platforms: Platform3D[],
-  elapsed: number,
-  distance = 7.6,
-  heightOffset = 1.9,
-  leadAhead = 1.4
-): Camera3DResult {
-  const fwdX = Math.sin(camYaw);
-  const fwdZ = Math.cos(camYaw);
-  // Perpendicular right vector relative to forward course direction
-  const rightX = -fwdZ;
-  const rightZ = fwdX;
-
-  const pivotX = player.x + fwdX * leadAhead;
-  const pivotY = player.y + 1.35;
-  const pivotZ = player.z + fwdZ * leadAhead;
-
-  const desiredX = pivotX + rightX * distance;
-  const desiredY = player.y + heightOffset;
-  const desiredZ = pivotZ + rightZ * distance;
-
-  let bestT = 1.0;
-  let clipped = false;
-  const steps = 6;
-  for (let s = 1; s <= steps; s++) {
-    const t = s / steps;
-    const sx = pivotX + (desiredX - pivotX) * t;
-    const sy = pivotY + (desiredY - pivotY) * t;
-    const sz = pivotZ + (desiredZ - pivotZ) * t;
-    let blocked = false;
-    for (const p of platforms) {
-      if (!isPlatform3DSolid(p, elapsed)) continue;
-      if (p.style === 'awning') continue;
-      const hx = p.w / 2 + 0.35;
-      const hy = p.h / 2 + 0.25;
-      const hz = p.d / 2 + 0.35;
-      if (
-        sx >= p.x - hx && sx <= p.x + hx &&
-        sy >= p.y - hy && sy <= p.y + hy &&
-        sz >= p.z - hz && sz <= p.z + hz
-      ) {
-        blocked = true;
-        break;
-      }
-    }
-    if (blocked) {
-      bestT = Math.max(0.32, (s - 1) / steps);
-      clipped = true;
-      break;
-    }
-  }
-
-  return {
-    camX: pivotX + (desiredX - pivotX) * bestT,
-    camY: Math.max(player.y + 0.85, pivotY + (desiredY - pivotY) * bestT),
-    camZ: pivotZ + (desiredZ - pivotZ) * bestT,
-    lookX: pivotX,
-    lookY: pivotY,
-    lookZ: pivotZ,
-    clipped,
-  };
-}
-
 function computeEchoScore3D(comboCount: number): number {
   const c = Math.max(1, Math.min(comboCount, 6));
   return 100 + (c - 1) * 50;
 }
 
-/** Steps 3D player physics, camera-relative movement, push/knockdown timers, collisions & pickups. */
 export function stepPlayer3D(
   player: Player3DState,
   input: Input3DSnapshot,

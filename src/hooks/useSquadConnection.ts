@@ -272,7 +272,7 @@ export function useSquadConnection(): SquadConnectionState {
   const [isPublicRoom, setIsPublicRoom] = useState(false);
   const [roomLevelId, setRoomLevelId] = useState<string | null>(null);
   const [roomMatchStartedAtMs, setRoomMatchStartedAtMs] = useState<number>(0);
-  const [roomGameMode, setRoomGameMode] = useState<GameMode>('parkour');
+  const [roomGameMode, setRoomGameMode] = useState<GameMode>('shoot');
   const [roomShootFormat, setRoomShootFormat] = useState<ShootFormat>('4v4');
   const [roomTargetKills, setRoomTargetKills] = useState<number>(16);
   const [roomHostId, setRoomHostId] = useState<string | null>(null);
@@ -321,7 +321,7 @@ export function useSquadConnection(): SquadConnectionState {
   const lastDbPosWriteRef = useRef<number>(0);
   const currentCharRef = useRef<CharacterId>('youssef');
   const currentNameRef = useRef<string>('Runner');
-  const roomGameModeRef = useRef<GameMode>('parkour');
+  const roomGameModeRef = useRef<GameMode>('shoot');
   const roomShootFormatRef = useRef<ShootFormat>('4v4');
   roomGameModeRef.current = roomGameMode;
   roomShootFormatRef.current = roomShootFormat;
@@ -410,7 +410,7 @@ export function useSquadConnection(): SquadConnectionState {
         if (typeof data.levelId === 'string' && data.levelId.length > 0) {
           setRoomLevelId(data.levelId);
         }
-        if (data.gameMode === 'shoot' || data.gameMode === 'parkour') {
+        if (data.gameMode === 'shoot') {
           setRoomGameMode(data.gameMode);
         }
         if (
@@ -1408,8 +1408,8 @@ export function useSquadConnection(): SquadConnectionState {
       currentNameRef.current = name;
       setJoining(true);
       const mode: GameMode =
-        opts?.gameMode === 'shoot' ? 'shoot' : 'parkour';
-      setJoinStatus(mode === 'shoot' ? 'Creating shoot room…' : 'Creating parkour room…');
+        'shoot';
+      setJoinStatus('Creating shoot room…');
       const fmt: ShootFormat = opts?.shootFormat ?? '4v4';
       const targetKills = getShootFormatMeta(fmt).targetKills;
 
@@ -1476,11 +1476,7 @@ export function useSquadConnection(): SquadConnectionState {
           senderName: name,
           character,
           text:
-            mode === 'shoot'
-              ? `${name} created ${fmt.toUpperCase()} Roomshot room ${chosenCode}.`
-              : opts?.isPublic
-                  ? `${name} opened a public ${fmt.toUpperCase()} Parkour room (${chosenCode}).`
-                  : `${name} created ${fmt.toUpperCase()} Parkour room ${chosenCode}.`,
+            `${name} created ${fmt.toUpperCase()} Roomshot room ${chosenCode}.`,
           kind: 'system',
           createdAt: serverTimestamp(),
         }).catch(() => {});
@@ -1571,7 +1567,7 @@ export function useSquadConnection(): SquadConnectionState {
 
         const existingMemberIds = Array.isArray(data.memberIds) ? data.memberIds : [];
         const roomMode: GameMode =
-          data.gameMode === 'shoot' ? 'shoot' : 'parkour';
+          'shoot';
         const roomFmt: ShootFormat =
           data.shootFormat === '1v1' ||
           data.shootFormat === '2v2' ||
@@ -1643,7 +1639,7 @@ export function useSquadConnection(): SquadConnectionState {
         saveSessionRoom(code);
         setIsPublicRoom(Boolean(data.isPublic));
         if (typeof data.levelId === 'string') setRoomLevelId(data.levelId);
-        if (data.gameMode === 'shoot' || data.gameMode === 'parkour') {
+        if (data.gameMode === 'shoot') {
           setRoomGameMode(data.gameMode);
         }
         if (
@@ -1693,11 +1689,11 @@ export function useSquadConnection(): SquadConnectionState {
         return null;
       }
       const wantedMode: GameMode =
-        opts?.gameMode === 'shoot' ? 'shoot' : 'parkour';
+        'shoot';
       const wantedFmt: ShootFormat = opts?.shootFormat ?? '4v4';
       setJoining(true);
       setJoinStatus(
-        `Searching for open ${wantedFmt.toUpperCase()} ${wantedMode === 'shoot' ? 'Roomshot' : 'Parkour'} rooms…`
+        `Searching for open ${wantedFmt.toUpperCase()} Roomshot rooms…`
       );
       try {
         const q = query(
@@ -1715,7 +1711,7 @@ export function useSquadConnection(): SquadConnectionState {
           const d = docSnap.data();
           const mems = Array.isArray(d.memberIds) ? d.memberIds : [];
           const dMode: GameMode =
-            d.gameMode === 'shoot' ? 'shoot' : 'parkour';
+            'shoot';
           const dFmt: ShootFormat =
             d.shootFormat === '1v1' ||
             d.shootFormat === '2v2' ||

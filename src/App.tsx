@@ -12,8 +12,6 @@ import {
   defaultCharacterForGender,
   resolveCharacterForGender,
 } from './shared/account';
-import { LEVELS, LevelDefinition, getLevelById } from './game/levels';
-import { GameProgress, loadProgress, recordLevelResult } from './game/progress';
 import {
   GraphicsSettings,
   loadGraphicsSettings,
@@ -26,8 +24,6 @@ import { useMicMonitor } from './hooks/useMicMonitor';
 import { useVoiceChat } from './hooks/useVoiceChat';
 import { useFullscreen } from './hooks/useFullscreen';
 import { RoomModal, RoomModalTab } from './components/RoomModal';
-import { LevelSelectModal } from './components/LevelSelectModal';
-import { ZanqaGameView } from './components/ZanqaGameView';
 import { ClashArenaView } from './components/ClashArenaView';
 import { ZanqaHubLobby } from './components/ZanqaHubLobby';
 import { HubModalKind, HubSideModals } from './components/HubSideModals';
@@ -45,15 +41,6 @@ type ActiveScreen = 'title' | 'game';
 
 export default function App() {
   const { isFullscreen, toggleFullscreen } = useFullscreen();
-  const [progress, setProgress] = useState<GameProgress>(() => loadProgress());
-  const [currentLevel, setCurrentLevel] = useState<LevelDefinition>(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const lvl = params.get('level');
-      if (lvl) return getLevelById(lvl);
-    }
-    return getLevelById(loadProgress().lastLevelId);
-  });
   const [mode, setMode] = useState<ActiveScreen>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
@@ -68,13 +55,12 @@ export default function App() {
       const m = new URLSearchParams(window.location.search).get('mode');
       if (m === 'shoot') return 'shoot';
     }
-    return 'parkour';
+    return 'shoot';
   });
   const [hubGameMode, setHubGameMode] = useState<HubGameMode>(() => {
     if (typeof window !== 'undefined') {
       const m = new URLSearchParams(window.location.search).get('mode');
       if (m === 'shoot') return 'shoot';
-      if (m === 'parkour') return 'parkour';
     }
     return 'shoot';
   });
@@ -97,7 +83,6 @@ export default function App() {
     return 'ak47';
   });
   const [shootPickerOpen, setShootPickerOpen] = useState(false);
-  const [levelSelectOpen, setLevelSelectOpen] = useState(false);
   const [roomModalOpen, setRoomModalOpen] = useState(() => {
     if (typeof window !== 'undefined') {
       return Boolean(new URLSearchParams(window.location.search).get('room'));
@@ -144,7 +129,7 @@ export default function App() {
         // Not in a room yet: create one so the friend can join it directly.
         code = await squad.createRoom(myName, selectedCharacter, {
           isPublic: false,
-          levelId: currentLevel.id,
+          levelId: 'plaza',
           gameMode: hubGameMode,
           shootFormat,
         });
@@ -155,7 +140,7 @@ export default function App() {
         ? `Room invite sent to ${friend.otherName} ✓`
         : `${friend.otherName} is not reachable right now — they must be in the game; then retry.`;
     },
-    [partyAccount.account, squad, selectedCharacter, currentLevel.id, hubGameMode, shootFormat, roomInvites]
+    [partyAccount.account, squad, selectedCharacter, hubGameMode, shootFormat, roomInvites]
   );
 
   const handleJoinRoomInvite = useCallback(
@@ -241,7 +226,6 @@ export default function App() {
       setGameMode(targetMode);
       setHubGameMode(targetMode);
       setShootFormat(targetFmt);
-      setLevelSelectOpen(false);
       setRoomModalOpen(false);
       setShootPickerOpen(false);
       setModeSelectorOpen(false);
@@ -267,7 +251,7 @@ export default function App() {
       const targetMode = overrideMode ?? gameMode;
       if (squad.roomCode && squad.isRoomHost && squad.members.length > 1) {
         squad.launchRoomMatch({
-          levelId: currentLevel.id,
+          levelId: 'plaza',
           gameMode: targetMode,
           shootFormat: overrideFormat ?? shootFormat,
         });
@@ -275,7 +259,6 @@ export default function App() {
       enterGameplay(overrideMode, overrideFormat);
     },
     [
-      currentLevel.id,
       enterGameplay,
       gameMode,
       shootFormat,
@@ -305,7 +288,6 @@ export default function App() {
     lastRoomLaunchRef.current = ms;
     if (squad.isRoomHost) return;
     if (mode !== 'title') return;
-    setCurrentLevel(getLevelById(squad.roomLevelId || currentLevel.id));
     enterGameplay(squad.roomGameMode, squad.roomShootFormat);
   }, [
     squad.roomMatchStartedAtMs,
@@ -315,29 +297,27 @@ export default function App() {
     squad.roomShootFormat,
     mode,
     enterGameplay,
-    currentLevel.id,
   ]);
 
   // Squad-aware launch helper: if in a multi-player party as leader, create a shared room and pull everyone in!
   const launchWithOptionalSquad = useCallback(
-    async (targetMode: HubGameMode, opts?: { format?: ShootFormat; level?: LevelDefinition }) => {
+    async (targetMode: HubGameMode, opts?: { format?: ShootFormat }) => {
       voice.unlockAudio();
       enterLandscapeFullscreen();
-      const lvl = opts?.level || currentLevel;
       const fmt = opts?.format || shootFormat;
       const inMultiParty =
         Boolean(partyAccount.party) &&
         partyAccount.party!.memberIds.length > 1 &&
         partyAccount.isLeader;
 
-      // Parkour or Roomshot: automatically create a shared Firestore room for the whole party
+      // Roomshot: automatically create a shared Firestore room for the whole party
       if (inMultiParty && squad.user) {
         const createdCode = await squad.createRoom(
           partyAccount.account.displayName,
           selectedCharacter,
           {
             isPublic: false,
-            levelId: lvl.id,
+            levelId: 'plaza',
             gameMode: targetMode,
             shootFormat: fmt,
           }
@@ -346,17 +326,15 @@ export default function App() {
           await partyAccount.launchSquad({
             mode: targetMode,
             roomCode: createdCode,
-            levelId: lvl.id,
+            levelId: 'plaza',
             shootFormat: fmt,
           });
         }
       }
 
-      if (opts?.level) setCurrentLevel(opts.level);
       handleLaunchGame(targetMode, fmt);
     },
     [
-      currentLevel,
       handleLaunchGame,
       partyAccount,
       selectedCharacter,
@@ -377,8 +355,6 @@ export default function App() {
       enterLandscapeFullscreen();
       setHubGameMode(launch.mode);
 
-      const targetLvl = getLevelById(launch.levelId || currentLevel.id);
-      setCurrentLevel(targetLvl);
       setGameMode(launch.mode);
       setShootFormat(launch.shootFormat);
       if (launch.roomCode && squad.user && squad.roomCode !== launch.roomCode) {
@@ -387,7 +363,6 @@ export default function App() {
       handleLaunchGame(launch.mode, launch.shootFormat);
     })();
   }, [
-    currentLevel.id,
     handleLaunchGame,
     partyAccount,
     selectedCharacter,
@@ -407,37 +382,12 @@ export default function App() {
       setShootFormat('2v2');
     }
     if (partyAccount.party && partyAccount.party.memberIds.length > 1) {
-      void launchWithOptionalSquad(hubGameMode, { format: shootFormat, level: currentLevel });
+      void launchWithOptionalSquad(hubGameMode, { format: shootFormat });
       return;
     }
     // Open unified format & room launcher (1v1 / 2v2 / 4v4 + Play Now or Friend Room) for ALL 3 modes!
     setShootPickerOpen(true);
-  }, [currentLevel, hubGameMode, launchWithOptionalSquad, partyAccount.party, shootFormat, voice]);
-
-  const handleSelectLevel = useCallback(
-    (lvl: LevelDefinition) => {
-      void launchWithOptionalSquad('parkour', { level: lvl });
-    },
-    [launchWithOptionalSquad]
-  );
-
-  const handleNextLevel = useCallback(() => {
-    const nextIdx = (currentLevel.index + 1) % LEVELS.length;
-    const nextLvl = LEVELS[nextIdx];
-    setCurrentLevel(nextLvl);
-    if (squad.roomCode) squad.setRoomLevel(nextLvl.id);
-    voice.unlockAudio();
-  }, [currentLevel.index, squad, voice]);
-
-  const handleLevelComplete = useCallback(
-    (levelId: string, score: number, stars: number, cleared: boolean, clearTime?: number) => {
-      const lvl = getLevelById(levelId);
-      setProgress((prev) =>
-        recordLevelResult(prev, levelId, score, stars, cleared, clearTime, lvl.parTime)
-      );
-    },
-    []
-  );
+  }, [hubGameMode, launchWithOptionalSquad, partyAccount.party, shootFormat, voice]);
 
   useEffect(() => {
     document.body.dataset.state = mode;
@@ -474,7 +424,6 @@ export default function App() {
       />
 
       {mode === 'game' ? (
-        gameMode === 'shoot' || gameMode === 'bots' ? (
           <ClashArenaView
             format={gameMode === 'bots' ? 'ffa' : squad.roomCode ? squad.roomShootFormat : shootFormat}
             mapId={gameMode === 'bots' ? 'verdant' : 'plaza'}
@@ -487,22 +436,6 @@ export default function App() {
             voice={voice}
             onExit={() => setMode('title')}
           />
-        ) : (
-          <ZanqaGameView
-            key={currentLevel.id}
-            level={currentLevel}
-            selectedCharacter={selectedCharacter}
-            graphics={graphics}
-            onUpdateGraphics={handleUpdateGraphics}
-            squad={squad}
-            mic={mic}
-            voice={voice}
-            onLevelComplete={handleLevelComplete}
-            onNextLevel={currentLevel.index < LEVELS.length - 1 ? handleNextLevel : undefined}
-            onOpenLevelSelect={() => setLevelSelectOpen(true)}
-            onExit={() => setMode('title')}
-          />
-        )
       ) : (
         <LandscapeGuard>
           <ZanqaHubLobby
@@ -647,7 +580,7 @@ export default function App() {
                       <MapIcon className="w-5 h-5 text-[#38bdf8]" />
                     )}
                     <h2 className="font-display text-xl font-black text-white uppercase">
-                      {hubGameMode === 'shoot' ? 'ROOMSHOT' : 'PARKOUR'}
+                      'ROOMSHOT'
                     </h2>
                   </div>
                   <button
@@ -710,19 +643,6 @@ export default function App() {
                   </button>
                 </div>
 
-                {hubGameMode === 'parkour' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShootPickerOpen(false);
-                      setLevelSelectOpen(true);
-                    }}
-                    className="w-full py-2 rounded-xl border border-white/12 bg-black/25 hover:bg-white/10 text-[11px] font-bold text-[#bae6fd] inline-flex items-center justify-center gap-1.5"
-                  >
-                    <MapIcon className="w-3.5 h-3.5" />
-                    Choose Course ({currentLevel.name})
-                  </button>
-                )}
               </div>
             </div>
           )}
@@ -743,7 +663,7 @@ export default function App() {
         open={roomModalOpen}
         initialTab={roomModalTab}
         selectedCharacter={selectedCharacter}
-        currentLevelId={currentLevel.id}
+        currentLevelId="plaza"
         gameMode={gameMode}
         shootFormat={shootFormat}
         selectedWeapon={selectedWeapon}
@@ -757,13 +677,6 @@ export default function App() {
         onClose={() => setRoomModalOpen(false)}
       />
 
-      <LevelSelectModal
-        open={levelSelectOpen}
-        currentLevelId={currentLevel.id}
-        progress={progress}
-        onSelect={handleSelectLevel}
-        onClose={() => setLevelSelectOpen(false)}
-      />
     </ErrorBoundary>
   );
 }

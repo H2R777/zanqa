@@ -149,10 +149,7 @@ export function RoomModal({
 
   const activeMode: GameMode = squad.roomCode ? squad.roomGameMode : gameMode;
   const activeFormat: ShootFormat = squad.roomCode ? squad.roomShootFormat : shootFormat;
-  const formatOptions =
-    activeMode === 'shoot'
-      ? SHOOT_FORMATS
-      : SHOOT_FORMATS.filter((f) => f.id === '1v1' || f.id === '2v2' || f.id === '4v4');
+  const formatOptions = SHOOT_FORMATS;
   const maxRoomPlayers = getMaxPlayersForFormat(activeFormat);
 
   const handleCopyCode = async () => {
@@ -306,7 +303,7 @@ export function RoomModal({
 
             {/* Mode & Format Selector inside active room */}
             <div className="space-y-2 rounded-xl bg-black/25 border border-white/10 p-3">
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-1 gap-1.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -322,24 +319,8 @@ export function RoomModal({
                   <Crosshair className="w-3.5 h-3.5" />
                   Roomshot
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const nextFmt = activeFormat === 'ffa' ? '2v2' : activeFormat;
-                    onChangeMode('parkour');
-                    if (activeFormat === 'ffa') onChangeFormat('2v2');
-                    squad.setRoomModeAndFormat('parkour', nextFmt);
-                  }}
-                  className={`py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                    activeMode === 'parkour'
-                      ? 'bg-[#0ea5e9] text-[#041421]'
-                      : 'bg-white/5 text-[var(--color-sand-muted)] hover:text-white'
-                  }`}
-                >
-                  Parkour
-                </button>
-              </div>
-              <div className={`grid ${activeMode === 'shoot' ? 'grid-cols-4' : 'grid-cols-3'} gap-1.5 pt-1`}>
+                              </div>
+              <div className={`grid-cols-4 gap-1.5 pt-1`}>
                 {formatOptions.map((f) => (
                   <button
                     key={f.id}
@@ -536,9 +517,7 @@ export function RoomModal({
               className="w-full py-3 rounded-xl bg-[var(--color-sunset-gold)] hover:bg-[var(--color-sunset-amber)] text-[#160e05] font-display text-xl font-bold inline-flex items-center justify-center gap-2 transition-colors"
             >
               <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-              {activeMode === 'shoot'
-                ? `Enter ${activeFormat.toUpperCase()} Arena`
-                : `Start ${activeFormat.toUpperCase()} Parkour`}
+              {`Enter ${activeFormat.toUpperCase()} Arena`}
             </button>
           </div>
         ) : tab === 'online' ? (
@@ -598,7 +577,7 @@ export function RoomModal({
 
             {/* Mode & Format picker before creating room */}
             <div className="space-y-2.5 rounded-xl bg-black/25 border border-white/10 p-3">
-              <div className="grid grid-cols-2 gap-1.5">
+              <div className="grid grid-cols-1 gap-1.5">
                 <button
                   type="button"
                   data-testid="room-mode-shoot"
@@ -612,27 +591,9 @@ export function RoomModal({
                   <Crosshair className="w-3.5 h-3.5" />
                   Roomshot
                 </button>
-                <button
-                  type="button"
-                  data-testid="room-mode-parkour"
-                  onClick={() => {
-                    onChangeMode('parkour');
-                    if (shootFormat === 'ffa') onChangeFormat('2v2');
-                  }}
-                  className={`py-2 rounded-lg text-xs font-bold transition-colors ${
-                    gameMode === 'parkour'
-                      ? 'bg-[#0ea5e9] text-[#041421]'
-                      : 'bg-white/5 text-[var(--color-sand-muted)] hover:text-white'
-                  }`}
-                >
-                  Parkour
-                </button>
-              </div>
-              <div className={`grid ${gameMode === 'shoot' ? 'grid-cols-4' : 'grid-cols-3'} gap-1.5`}>
-                {(gameMode === 'shoot'
-                  ? SHOOT_FORMATS
-                  : SHOOT_FORMATS.filter((f) => f.id === '1v1' || f.id === '2v2' || f.id === '4v4')
-                ).map((f) => (
+                              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {SHOOT_FORMATS.map((f) => (
                   <button
                     key={f.id}
                     type="button"
@@ -684,9 +645,7 @@ export function RoomModal({
               >
                 {squad.joining
                   ? squad.joinStatus || 'Creating…'
-                  : `Create ${shootFormat.toUpperCase()} ${
-                      gameMode === 'shoot' ? 'Roomshot' : 'Parkour'
-                    } Room`}
+                  : `Create ${shootFormat.toUpperCase()} Roomshot Room`}
               </button>
             </form>
 

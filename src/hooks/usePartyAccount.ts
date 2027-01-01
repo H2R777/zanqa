@@ -329,7 +329,7 @@ export function usePartyAccount(params: {
         }
 
         const activeMode: HubGameMode =
-          data.activeMode === 'shoot' || data.activeMode === 'parkour' ? data.activeMode : 'shoot';
+          data.activeMode === 'bots' ? 'bots' : 'shoot';
         const activeShootFormat: ShootFormat =
           data.activeShootFormat === '1v1' ||
           data.activeShootFormat === '2v2' ||

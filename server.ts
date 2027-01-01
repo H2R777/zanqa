@@ -44,7 +44,7 @@ const MAX_MEMBERS_PER_ROOM = 8;
 const MAX_MESSAGES_PER_ROOM = 60;
 const MAX_ROOMS = 300;
 
-type GameMode = 'parkour' | 'shoot';
+type GameMode = 'shoot';
 type ShootFormat = '1v1' | '2v2' | '4v4' | 'ffa';
 type TeamId = 'A' | 'B' | 'ffa';
 type WeaponId = 'ak47' | 'ump45' | 'mp40';
@@ -226,7 +226,7 @@ function getOrCreateArenaRoom(roomCode: string): RelayArenaRoom {
   let arena = relayArenaRooms.get(roomCode);
   if (!arena) {
     arena = {
-      gameMode: 'parkour',
+      gameMode: 'shoot',
       format: '4v4',
       targetKills: FORMAT_TARGETS['4v4'],
       teamAScore: 0,
@@ -955,7 +955,7 @@ async function startServer(): Promise<void> {
         bucket.set(relayId, ws);
         relayMeta.set(ws, { memberId: relayId, roomCode: code });
         const arena = getOrCreateArenaRoom(code);
-        if (msg.gameMode === 'shoot' || msg.gameMode === 'parkour') {
+        if (msg.gameMode === 'shoot') {
           arena.gameMode = msg.gameMode;
         }
         if (typeof msg.format === 'string' && VALID_SHOOT_FORMATS.has(msg.format as ShootFormat)) {
@@ -1190,7 +1190,7 @@ async function startServer(): Promise<void> {
         }
         if (type === 'arena:config') {
           const arena = getOrCreateArenaRoom(rMeta.roomCode);
-          if (msg.gameMode === 'shoot' || msg.gameMode === 'parkour') {
+          if (msg.gameMode === 'shoot') {
             arena.gameMode = msg.gameMode;
           }
           if (typeof msg.format === 'string' && VALID_SHOOT_FORMATS.has(msg.format as ShootFormat)) {
