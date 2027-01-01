@@ -673,7 +673,7 @@ export function buildRunnerRig(
     targetLockRing,
     characterId,
     gender,
-    hasWeapon: false,
+    hasWeapon: false, // set by caller when a weapon mesh is attached
     animPhase: 0,
     rollProgress: 0,
     prevFacing: 1,
@@ -770,6 +770,7 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
     else if (st === 'prone') clipKey = 'prone';
     else if (st === 'shoot' || (a.shootTimer ?? 0) > 0) clipKey = a.prone ? 'prone' : 'shoot';
     else if (a.ads && !a.prone && st !== 'crouch' && speedRatio < 0.45) { clipKey = 'shoot'; timeScale = 0.3; }
+    else if (a.heroPose && rig.hasWeapon) { clipKey = 'shoot'; timeScale = 0.35; }
     else if (st === 'crouch') clipKey = 'crouch';
     else if (st === 'jump' || st === 'fall') clipKey = 'jump';
     else if (speedRatio > 0.06) {
@@ -792,6 +793,7 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
         }
       }
     }
+    if (a.heroPose && clipKey === 'run') clipKey = 'idle';
     const clip = rig.extClips.get(clipKey);
     if (clip) {
       const action = rig.extMixer.clipAction(clip);
@@ -1098,7 +1100,7 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
   // Weapon handling like Free Fire: raised aim pose only when ADS/shooting,
   // diagonal gun carry across the body while sprinting, relaxed ready
   // carry otherwise. Pivot damps toward the pose so switches never pop.
-  if (rig.hasWeapon && !isKnocked && !isGetup && !isPushing && !a.heroPose) {
+  if (rig.hasWeapon && !isKnocked && !isGetup && !isPushing) {
     const aiming = !!a.ads || isShooting || (a.shootTimer ?? 0) > 0;
     const sprinting = speedRatio > 0.5 && a.onGround && !aiming;
     const movingOrAir = speedRatio > 0.06 || !a.onGround;
@@ -1117,6 +1119,18 @@ export function animateRunnerRig(rig: RunnerRig, a: RunnerAnimInput, dt: number)
       wPosZ = 0.29;
       wRotZ = recoil * 0.16;
       wRotY = 0;
+    } else if (a.heroPose) {
+      // Lobby hero: confident two-handed ready carry, muzzle down-forward
+      const breathe = Math.sin(a.time * 2.1);
+      shR = 1.18 + breathe * 0.02;
+      elR = 0.32;
+      shL = 1.02 + breathe * 0.02;
+      elL = 0.68;
+      wPosX = 0.3;
+      wPosY = 0.34 + breathe * 0.008;
+      wPosZ = 0.3;
+      wRotZ = 0.2;
+      wRotY = -0.16;
     } else if (sprinting) {
       // Diagonal carry across the chest with a loose stride swing
       const swing = Math.sin(a.runCycle);

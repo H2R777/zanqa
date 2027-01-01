@@ -519,9 +519,13 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
     ensureExternalCharacters();
     const makeTitleRig = (chId: CharacterId, withWeapon: boolean, gender: 'male' | 'female'): RunnerRig => {
       const t = getExternalTemplate(gender);
-      if (!t) return buildRunnerRig(chId, withWeapon, textures, gender);
+      if (!t) {
+        const rig = buildRunnerRig(chId, withWeapon, textures, gender);
+        if (withWeapon) { rig.weaponPivot.add(buildWeaponMesh('ak47').group); rig.hasWeapon = true; }
+        return rig;
+      }
       const rig = createExternalRig(t, chId, gender);
-      if (withWeapon) rig.weaponPivot.add(buildWeaponMesh('ak47').group);
+      if (withWeapon) { rig.weaponPivot.add(buildWeaponMesh('ak47').group); rig.hasWeapon = true; }
       return rig;
     };
 
