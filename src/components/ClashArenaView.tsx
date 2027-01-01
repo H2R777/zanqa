@@ -349,6 +349,7 @@ export function ClashArenaView({
   const [modPinError, setModPinError] = useState<string | null>(null);
   const modAimbotRef = useRef(false);
   modAimbotRef.current = modUnlocked && aimbotEnabled;
+  const modAimbotLockRef = useRef(false);
   const modReleasePointersRef = useRef<(() => void) | null>(null);
   const modEspRef = useRef(false);
   modEspRef.current = modUnlocked && espEnabled;
@@ -1738,11 +1739,14 @@ export function ClashArenaView({
       const sq = squadRef.current;
       const matchOver = Boolean(sq.arenaScoreboard?.matchOver);
 
-      // Mod menu: aimbot head-lock snaps the camera onto the nearest enemy head.
-      if (modAimbotRef.current && p.alive && !pausedRef.current && !matchOver) {
+      // Mod menu: aimbot head-lock — sticks to the nearest enemy head ONLY
+      // while the player is firing (not a permanent camera lock), 300m max.
+      const modAimbotFiring =
+        modAimbotRef.current && (heldRef.current.fire || edgesRef.current.firePressed);
+      if (modAimbotFiring && p.alive && !pausedRef.current && !matchOver) {
         const eye = getEyePosition(p);
         let best: ReturnType<typeof collectModEnemies>[number] | null = null;
-        let bestDist = 1200; // head-lock range: nearest bot anywhere on the big Verdant map
+        let bestDist = 300;
         for (const e of collectModEnemies()) {
           const d = Math.hypot(e.x - p.x, e.z - p.z);
           if (d < bestDist) {
@@ -1750,6 +1754,7 @@ export function ClashArenaView({
             best = e;
           }
         }
+        modAimbotLockRef.current = Boolean(best);
         if (best) {
           const dx = best.x - eye.x;
           const dz = best.z - eye.z;
@@ -1758,6 +1763,8 @@ export function ClashArenaView({
           camYawRef.current += shortestAngleDelta(camYawRef.current, targetYaw);
           camPitchRef.current = Math.max(-0.55, Math.min(0.65, Math.atan2(-(best.headY - eye.y), horiz)));
         }
+      } else {
+        modAimbotLockRef.current = false;
       }
 
       if (!pausedRef.current && !matchOver) {
@@ -1929,9 +1936,9 @@ export function ClashArenaView({
           let shotPitch = camPitchRef.current;
           const assistParams = getAimAssistParams(aimLevelRef.current, p.ads);
           let assistAdj: ReturnType<typeof computeAimAssist> | null = null;
-          // Mod aimbot already points the camera at the head — don't let the
-          // built-in chest assist bend the shot away from it while firing.
-          if (assistParams && !modAimbotRef.current) {
+          // While the mod aimbot is locked on a head (firing), don't let the
+          // built-in chest assist bend the shot away from it.
+          if (assistParams && !modAimbotLockRef.current) {
             const enemies = targets.filter(
               (t) => t.id !== (sq.memberId ?? '') && (p.team === 'ffa' || t.team === 'ffa' || t.team !== p.team)
             );
