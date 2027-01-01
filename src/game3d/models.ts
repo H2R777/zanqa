@@ -1711,44 +1711,6 @@ export function buildPatrolHazardMesh(
   return { group, mat, disposables };
 }
 
-/** Builds a sculpted golden brass Echo Beacon collectible. */
-export function buildEchoBeacon(): {
-  group: THREE.Group;
-  dispose: () => void;
-} {
-  const group = new THREE.Group();
-  const coreGeo = new THREE.OctahedronGeometry(0.32, 0);
-  const ringGeo = new THREE.TorusGeometry(0.49, 0.03, 10, 24);
-  const coreMat = new THREE.MeshStandardMaterial({
-    color: 0xfde047,
-    emissive: new THREE.Color(0xf59e0b),
-    emissiveIntensity: 1.35,
-    metalness: 0.25,
-    roughness: 0.22,
-  });
-  const ringMat = new THREE.MeshStandardMaterial({
-    color: 0xfbbf24,
-    emissive: new THREE.Color(0xd97706),
-    emissiveIntensity: 0.68,
-    metalness: 0.28,
-    roughness: 0.28,
-  });
-  const core = new THREE.Mesh(coreGeo, coreMat);
-  const ringA = new THREE.Mesh(ringGeo, ringMat);
-  const ringB = new THREE.Mesh(ringGeo, ringMat);
-  ringB.rotation.y = Math.PI / 2;
-  group.add(core, ringA, ringB);
-  return {
-    group,
-    dispose: () => {
-      coreGeo.dispose();
-      ringGeo.dispose();
-      coreMat.dispose();
-      ringMat.dispose();
-    },
-  };
-}
-
 export function buildPlatformMesh3D(
   p: Platform3D,
   textures: GameTextureSet,

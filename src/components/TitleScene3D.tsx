@@ -11,7 +11,6 @@ import { createGameTextures } from '../game3d/textures';
 import {
   RunnerRig,
   animateRunnerRig,
-  buildEchoBeacon,
   buildRunnerRig,
   createExternalRig,
   ensureExternalCharacters,
@@ -193,32 +192,117 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
 
     const drawTitleText = () => {
       if (!titleCtx) return;
-      titleCtx.clearRect(0, 0, titleCanvas.width, titleCanvas.height);
+      const W = titleCanvas.width;
+      const H = titleCanvas.height;
+      titleCtx.clearRect(0, 0, W, H);
       titleCtx.save();
       titleCtx.direction = 'ltr';
       titleCtx.textAlign = 'center';
       titleCtx.textBaseline = 'middle';
+
+      const rr = (x: number, y: number, w: number, h: number, r: number) => {
+        titleCtx.beginPath();
+        titleCtx.moveTo(x + r, y);
+        titleCtx.lineTo(x + w - r, y);
+        titleCtx.arcTo(x + w, y, x + w, y + r, r);
+        titleCtx.lineTo(x + w, y + h - r);
+        titleCtx.arcTo(x + w, y + h, x + w - r, y + h, r);
+        titleCtx.lineTo(x + r, y + h);
+        titleCtx.arcTo(x, y + h, x, y + h - r, r);
+        titleCtx.lineTo(x, y + r);
+        titleCtx.arcTo(x, y, x + r, y, r);
+        titleCtx.closePath();
+      };
+
+      const bx = 44, by = 52, bw = W - 88, bh = H - 104;
+
+      // Wooden sign board with a soft shadow so it sits naturally in the village sky.
+      // Warm browns sampled from the painted backdrop houses/roofs.
+      titleCtx.save();
+      titleCtx.shadowColor = 'rgba(26, 15, 3, 0.5)';
+      titleCtx.shadowBlur = 30;
+      titleCtx.shadowOffsetY = 12;
+      rr(bx, by, bw, bh, 26);
+      const wood = titleCtx.createLinearGradient(0, by, 0, by + bh);
+      wood.addColorStop(0, '#a9713a');
+      wood.addColorStop(0.45, '#8a5727');
+      wood.addColorStop(1, '#6b421e');
+      titleCtx.fillStyle = wood;
+      titleCtx.fill();
+      titleCtx.restore();
+
+      // Plank seams, gentle grain and a warm top sheen, clipped to the board.
+      titleCtx.save();
+      rr(bx, by, bw, bh, 26);
+      titleCtx.clip();
+      titleCtx.strokeStyle = 'rgba(46, 26, 8, 0.55)';
+      titleCtx.lineWidth = 5;
+      for (let i = 1; i <= 2; i++) {
+        const py = by + (bh / 3) * i;
+        titleCtx.beginPath();
+        titleCtx.moveTo(bx, py);
+        titleCtx.lineTo(bx + bw, py);
+        titleCtx.stroke();
+      }
+      titleCtx.strokeStyle = 'rgba(58, 34, 10, 0.22)';
+      titleCtx.lineWidth = 3;
+      for (const gy of [0.18, 0.5, 0.82]) {
+        const py = by + bh * gy;
+        titleCtx.beginPath();
+        titleCtx.moveTo(bx + 30, py);
+        titleCtx.bezierCurveTo(bx + bw * 0.35, py - 6, bx + bw * 0.65, py + 6, bx + bw - 30, py);
+        titleCtx.stroke();
+      }
+      const sheen = titleCtx.createLinearGradient(0, by, 0, by + bh * 0.5);
+      sheen.addColorStop(0, 'rgba(255, 225, 170, 0.20)');
+      sheen.addColorStop(1, 'rgba(255, 225, 170, 0)');
+      titleCtx.fillStyle = sheen;
+      titleCtx.fillRect(bx, by, bw, bh);
+      titleCtx.restore();
+
+      // Dark espresso frame + inner gold pinstripe.
+      rr(bx, by, bw, bh, 26);
+      titleCtx.strokeStyle = '#2e1a08';
+      titleCtx.lineWidth = 10;
+      titleCtx.stroke();
+      rr(bx + 14, by + 14, bw - 28, bh - 28, 18);
+      titleCtx.strokeStyle = 'rgba(246, 196, 83, 0.75)';
+      titleCtx.lineWidth = 3;
+      titleCtx.stroke();
+
+      // Corner nails.
+      for (const [nx, ny] of [
+        [bx + 34, by + 34],
+        [bx + bw - 34, by + 34],
+        [bx + 34, by + bh - 34],
+        [bx + bw - 34, by + bh - 34],
+      ] as const) {
+        const nail = titleCtx.createRadialGradient(nx - 2, ny - 2, 1, nx, ny, 9);
+        nail.addColorStop(0, '#e8c88a');
+        nail.addColorStop(1, '#3a2410');
+        titleCtx.fillStyle = nail;
+        titleCtx.beginPath();
+        titleCtx.arc(nx, ny, 8, 0, Math.PI * 2);
+        titleCtx.fill();
+      }
+
+      // Painted cream-to-gold lettering (harmonious with the board + village tones).
       titleCtx.font = '900 320px "Barlow Condensed", "Cairo", sans-serif';
-
-      // Soft golden sunset glow behind letters
-      titleCtx.shadowColor = 'rgba(249, 115, 22, 0.72)';
-      titleCtx.shadowBlur = 32;
-      titleCtx.shadowOffsetY = 10;
-
-      // Thick dark espresso outline
+      titleCtx.shadowColor = 'rgba(46, 26, 8, 0.55)';
+      titleCtx.shadowBlur = 8;
+      titleCtx.shadowOffsetY = 5;
       titleCtx.lineJoin = 'round';
-      titleCtx.lineWidth = 22;
-      titleCtx.strokeStyle = '#3b1605';
-      titleCtx.strokeText('M2JOJ', titleCanvas.width / 2, titleCanvas.height / 2 + 12);
-
-      // Warm Moroccan gold vertical gradient fill
+      titleCtx.lineWidth = 16;
+      titleCtx.strokeStyle = '#2e1a08';
+      titleCtx.strokeText('M2JOJ', W / 2, H / 2 + 10);
       titleCtx.shadowColor = 'transparent';
-      const grad = titleCtx.createLinearGradient(0, 60, 0, titleCanvas.height - 60);
-      grad.addColorStop(0, '#fffaf0');
-      grad.addColorStop(0.52, '#fde68a');
-      grad.addColorStop(1, '#ea580c');
-      titleCtx.fillStyle = grad;
-      titleCtx.fillText('M2JOJ', titleCanvas.width / 2, titleCanvas.height / 2 + 12);
+      const gold = titleCtx.createLinearGradient(0, by + 40, 0, by + bh - 40);
+      gold.addColorStop(0, '#fff8e6');
+      gold.addColorStop(0.45, '#ffe9a8');
+      gold.addColorStop(0.78, '#f7b733');
+      gold.addColorStop(1, '#e8890c');
+      titleCtx.fillStyle = gold;
+      titleCtx.fillText('M2JOJ', W / 2, H / 2 + 10);
       titleCtx.restore();
       titleTexture.needsUpdate = true;
     };
@@ -244,7 +328,7 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       side: THREE.DoubleSide,
     });
     const titleMesh = new THREE.Mesh(titleGeo, titleMat);
-    titleMesh.position.set(0.72, 4.88, 3.55);
+    titleMesh.position.set(0.72, 5.18, 3.55);
     scene.add(titleMesh);
     disposables.push(titleGeo, titleMat);
 
@@ -274,22 +358,6 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       [-2.35, 0.45],
       [2.35, 0.45],
     ];
-
-    // Floating Golden Brass Echo Beacons
-    const echoCoords: Array<[number, number, number]> = [
-      [-6.5, 4.7, -1.6],
-      [-0.8, 6.2, -5.0],
-      [7.6, 4.9, -1.8],
-      [-8.6, 5.4, -6.2],
-    ];
-    const echoes: ReturnType<typeof buildEchoBeacon>[] = [];
-    for (const [x, y, z] of echoCoords) {
-      const e = buildEchoBeacon();
-      e.group.position.set(x, y, z);
-      e.group.userData.baseY = y;
-      echoes.push(e);
-      scene.add(e.group);
-    }
 
     // Solo lobby turntable: drag left/right to rotate the CHARACTER in place.
     // The camera stays fixed; hero yaw eases back to front-facing while companions are present.
@@ -516,12 +584,6 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
           console.warn('[TITLE_3D_COMPANIONS]', err);
         }
 
-        for (let i = 0; i < echoes.length; i++) {
-          const g = echoes[i].group;
-          g.rotation.y = t * 1.4 + i;
-          g.position.y = (g.userData.baseY as number) + Math.sin(t * 2 + i * 1.3) * 0.3;
-        }
-
         try {
           if (composer) composer.render();
           else glRenderer.render(scene, camera);
@@ -555,7 +617,6 @@ export function TitleScene3D({ quality, fpsCap, selectedCharacter, gender, compa
       for (const entry of companionRigs.values()) entry.rig.dispose();
       titleTexture.dispose();
       blobTexture.dispose();
-      for (const e of echoes) e.dispose();
       for (const d of disposables) d.dispose();
       textures.dispose();
       envTarget?.dispose();
